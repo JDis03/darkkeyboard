@@ -73,6 +73,11 @@ class DarkIME2 : InputMethodService() {
     private var lastActionWasAutocorrect: Boolean = false
     private val sessionRejectedAutocorrectPairs: MutableSet<String> = mutableSetOf()
     
+    // Current input profile (terminal, webview, standard, etc.)
+    private var profile: AppInputProfile.Profile = AppInputProfile.Profile(
+        AppInputProfile.Mode.STANDARD, true, true, true, "default"
+    )
+    
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             "keyboard_layout", "show_number_row", "custom_layout_name" -> {
@@ -162,7 +167,7 @@ class DarkIME2 : InputMethodService() {
         super.onStartInput(attribute, restarting)
 
         // Clasificar el campo actual y ajustar comportamiento
-        val profile = AppInputProfile.classify(attribute)
+        profile = AppInputProfile.classify(attribute)
         isTerminalMode = profile.mode == AppInputProfile.Mode.TERMINAL
         Timber.i("=== onStartInput() mode=${profile.mode} reason=${profile.reason} inputType=${attribute?.inputType} ===")
 
@@ -773,13 +778,12 @@ class DarkIME2 : InputMethodService() {
                             }
                         } else {
                             // Puntuación — finaliza composing
-                            // FIX: Llamar finishComposingText() ANTES de commitText()
-                            // para evitar que el composing quede activo y cause subrayado/borrado
+                            // FIX: Obtener composingWord ANTES de onFinishComposing() que lo limpia
                             val composingWord = autocorrect.getComposing()
-                            autocorrect.onFinishComposing()
                             
                             ic.beginBatchEdit()
                             ic.finishComposingText()  // Finish composing FIRST
+                            autocorrect.onFinishComposing()  // Limpiar estado DESPUÉS de obtener composingWord
                             
                             val char = c.toString()
                             val textToCommit = if (composingWord.isNotEmpty()) composingWord + char else char
@@ -1000,6 +1004,15 @@ class DarkIME2 : InputMethodService() {
     private fun updateSuggestions() {
         if (!::suggestionEngine.isInitialized) return
         val ic = currentInputConnection ?: return
+
+        // No mostrar sugerencias si el perfil lo desactiva (terminal, password, etc.)
+        if (!profile.useSuggestions) {
+            Timber.d("updateSuggestions: BLOCKED by profile.useSuggestions=false (mode=${profile.mode})")
+            suggestionBarView?.clearSuggestions()
+            return
+        }
+        
+        Timber.d("updateSuggestions: ALLOWED (mode=${profile.mode}, useSuggestions=${profile.useSuggestions})")
 
         // En terminal SSH: getTextBeforeCursor devuelve "" — usar shadow buffer
         val text = if (isTerminalMode && terminalBuffer.isNotEmpty()) {

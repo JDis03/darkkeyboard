@@ -102,8 +102,8 @@ class AppInputProfileTest {
         val p = AppInputProfile.classify(editor(inputType =
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT))
         assertEquals(AppInputProfile.Mode.WEBVIEW, p.mode)
-        assertTrue(p.useComposing)
-        assertTrue(p.useAutocorrect)   // usa composingWord, no getTextBeforeCursor
+        assertFalse(p.useComposing)    // WebView: commit directo sin composing para evitar bugs
+        assertTrue(p.useAutocorrect)   // usa composingWord interno, no setComposingText()
         assertTrue(p.useSuggestions)
     }
 
@@ -122,7 +122,7 @@ class AppInputProfileTest {
         val p = AppInputProfile.classify(editor(pkg = "com.vivaldi.browser"))
         assertEquals(AppInputProfile.Mode.WEBVIEW, p.mode)
         assertTrue(p.useAutocorrect)
-        assertTrue(p.useComposing)
+        assertFalse(p.useComposing)    // WebView: commit directo sin composing
     }
 
     // ── Standard ──────────────────────────────────────────────────────

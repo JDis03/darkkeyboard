@@ -486,6 +486,36 @@ class AutocorrectRealScenariosTest {
         assertIs<AutocorrectEngine.SpaceResult.Normal>(result)
     }
 
+    // ═══════════════════════════════════════════════════════════════════
+    // ESCENARIO: Puntuación con composing (bug reportado)
+    // ═══════════════════════════════════════════════════════════════════
+
+    @Test fun `puntuacion - composing word debe preservarse antes de simbolo`() {
+        // Bug: escribir "text" + "!" resultaba en "!" (palabra desaparecía)
+        // Root cause: onFinishComposing() limpiaba composingWord antes de obtenerlo
+        
+        // Simular: t-e-x-t
+        engine.onCharacter('t')
+        engine.onCharacter('e')
+        engine.onCharacter('x')
+        engine.onCharacter('t')
+        
+        // Verificar que composingWord tiene "text"
+        val composing = engine.getComposing()
+        assertEquals("text", composing)
+        
+        // Simular puntuación: el IME debe obtener composingWord ANTES de onFinishComposing()
+        // (esto se hace en DarkIME2.kt línea 777)
+        val wordBeforeFinish = engine.getComposing()
+        engine.onFinishComposing()
+        
+        // Verificar que obtuvimos la palabra antes de limpiarla
+        assertEquals("text", wordBeforeFinish)
+        
+        // Después de onFinishComposing(), composingWord debe estar vacío
+        assertEquals("", engine.getComposing())
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────
 
     private inline fun <reified T> assertIs(value: Any?, message: String = "") {

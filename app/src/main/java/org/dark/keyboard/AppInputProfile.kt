@@ -69,12 +69,21 @@ object AppInputProfile {
         val variation = type and InputType.TYPE_MASK_VARIATION
         val flags = type and InputType.TYPE_MASK_FLAGS
 
-        // ── 1. Terminal SSH/RDP ────────────────────────────────────────
+        // Log para debug: ver qué paquete está pidiendo input
+        Timber.d("AppInputProfile.classify: pkg=$pkg inputType=$type cls=$cls flags=$flags")
+
+        // ── 1. inputType == 0 o NULL → sin sugerencias (Gboard strategy) ──
+        // Terminales suelen enviar inputType=0. Gboard bloquea sugerencias si !TYPE_CLASS_TEXT.
+        if (type == 0 || cls == InputType.TYPE_NULL) {
+            return direct("inputType=0 or NULL (terminal/special field)")
+        }
+
+        // ── 2. Terminal SSH/RDP por package ────────────────────────────
         if (TERMINAL_PACKAGES.any { pkg.contains(it) }) {
             return Profile(Mode.TERMINAL, false, false, false, "terminal pkg=$pkg")
         }
 
-        // ── 2. Campos sin composing por InputType ──────────────────────
+        // ── 3. Campos sin composing por InputType ──────────────────────
         val isPassword = variation in setOf(
             InputType.TYPE_TEXT_VARIATION_PASSWORD,
             InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
