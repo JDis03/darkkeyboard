@@ -74,6 +74,8 @@ class DarkIME2 : InputMethodService() {
     private val sessionRejectedAutocorrectPairs: MutableSet<String> = mutableSetOf()
     
     // Current input profile (terminal, webview, standard, etc.)
+    // @Volatile: leído desde coroutines en Main, escrito desde onStartInput()
+    @Volatile
     private var profile: AppInputProfile.Profile = AppInputProfile.Profile(
         AppInputProfile.Mode.STANDARD, true, true, true, "default"
     )
@@ -191,6 +193,9 @@ class DarkIME2 : InputMethodService() {
 
         keyboardView?.modifierState?.clearAll()
         mainHandler.removeCallbacks(clearSuggestionsRunnable)
+        // Cancelar job de inferencia pendiente — el profile cambió, las sugerencias
+        // de la app anterior ya no son válidas (race condition fix)
+        suggestionJob?.cancel()
         suggestionBarView?.clearSuggestions()
 
         if (!isSymbolsMode) {
@@ -782,15 +787,19 @@ class DarkIME2 : InputMethodService() {
                             val composingWord = autocorrect.getComposing()
                             
                             ic.beginBatchEdit()
-                            ic.finishComposingText()  // Finish composing FIRST
-                            autocorrect.onFinishComposing()  // Limpiar estado DESPUÉS de obtener composingWord
+                            ic.finishComposingText()  // Finish composing FIRST (confirma texto)
+                            autocorrect.onFinishComposing()  // Limpiar estado DESPUÉS
                             
+                            // Si el profile NO usa composing (WebView), el composingWord solo
+                            // existe en nuestro buffer interno — hay que commitearlo.
+                            // Si el profile SÍ usa composing (Standard), el composingWord ya
+                            // está en el IC via finishComposingText() — solo commitear el char.
                             val char = c.toString()
-                            val textToCommit = if (composingWord.isNotEmpty()) composingWord + char else char
+                            val textToCommit = if (profile.useComposing) char else composingWord + char
                             ic.commitText(textToCommit, 1)
                             ic.endBatchEdit()
                             
-                            expectedSelStart += textToCommit.length  // FIX: suma longitud completa, no solo char
+                            expectedSelStart += textToCommit.length
                             expectedSelEnd = expectedSelStart
                             if (isTerminalMode) terminalBuffer.clear()
                         }
@@ -1005,14 +1014,13 @@ class DarkIME2 : InputMethodService() {
         if (!::suggestionEngine.isInitialized) return
         val ic = currentInputConnection ?: return
 
-        // No mostrar sugerencias si el perfil lo desactiva (terminal, password, etc.)
+        // Guard clause: si el perfil desactiva sugerencias, limpiar y salir.
+        // Cancela cualquier job en vuelo para evitar race condition.
         if (!profile.useSuggestions) {
-            Timber.d("updateSuggestions: BLOCKED by profile.useSuggestions=false (mode=${profile.mode})")
+            suggestionJob?.cancel()
             suggestionBarView?.clearSuggestions()
             return
         }
-        
-        Timber.d("updateSuggestions: ALLOWED (mode=${profile.mode}, useSuggestions=${profile.useSuggestions})")
 
         // En terminal SSH: getTextBeforeCursor devuelve "" — usar shadow buffer
         val text = if (isTerminalMode && terminalBuffer.isNotEmpty()) {
@@ -1038,13 +1046,13 @@ class DarkIME2 : InputMethodService() {
         suggestionJob = imeScope.launch {
             // Debounce: esperar antes de inferir (evita inferir en cada tecla)
             delay(DEBOUNCE_MS)
-            if (!isActive) return@launch
+            if (!isActive || !profile.useSuggestions) return@launch
 
             // Inferir en dispatcher single-thread (evita XNNPACK race condition)
             val results = withContext(inferDispatcher) {
                 suggestionEngine.getSuggestions(text)
             }
-            if (!isActive) return@launch
+            if (!isActive || !profile.useSuggestions) return@launch
 
             if (results.isNotEmpty()) {
                 suggestionBarView?.setSuggestions(results)

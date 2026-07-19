@@ -171,4 +171,21 @@ class AppInputProfileTest {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS))
         assertFalse(p.useAutocorrect)
     }
+
+    // ── inputType == 0 (terminal genérico) ─────────────────────────────
+
+    @Test fun `inputType cero es DIRECT`() {
+        // Terminales genéricos envían inputType=0 (TYPE_NULL)
+        // Gboard strategy: bloquear sugerencias si no es TYPE_CLASS_TEXT
+        val p = AppInputProfile.classify(editor(inputType = 0))
+        assertEquals(AppInputProfile.Mode.DIRECT, p.mode)
+        assertFalse(p.useSuggestions)
+        assertFalse(p.useComposing)
+    }
+
+    @Test fun `inputType TYPE_NULL es DIRECT`() {
+        val p = AppInputProfile.classify(editor(inputType = InputType.TYPE_NULL))
+        assertEquals(AppInputProfile.Mode.DIRECT, p.mode)
+        assertFalse(p.useSuggestions)
+    }
 }

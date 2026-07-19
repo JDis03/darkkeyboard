@@ -1,7 +1,6 @@
 package org.dark.keyboard
 
 import android.text.InputType
-import timber.log.Timber
 import android.view.inputmethod.EditorInfo
 
 /**
@@ -68,9 +67,6 @@ object AppInputProfile {
         val cls  = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION
         val flags = type and InputType.TYPE_MASK_FLAGS
-
-        // Log para debug: ver qué paquete está pidiendo input
-        Timber.d("AppInputProfile.classify: pkg=$pkg inputType=$type cls=$cls flags=$flags")
 
         // ── 1. inputType == 0 o NULL → sin sugerencias (Gboard strategy) ──
         // Terminales suelen enviar inputType=0. Gboard bloquea sugerencias si !TYPE_CLASS_TEXT.
@@ -147,12 +143,8 @@ object AppInputProfile {
     }
 
     private fun standard(reason: String) =
-        Profile(Mode.STANDARD, true, true, true, reason).also {
-        Timber.d("STANDARD: $reason")
-        }
+        Profile(Mode.STANDARD, true, true, true, reason)
 
     private fun direct(reason: String) =
-        Profile(Mode.DIRECT, false, false, false, reason).also {
-        Timber.d("DIRECT: $reason")
-        }
+        Profile(Mode.DIRECT, false, false, false, reason)
 }
