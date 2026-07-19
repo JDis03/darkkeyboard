@@ -28,6 +28,7 @@ import org.dark.keyboard.suggestions.DictSuggestionEngine
 import org.dark.keyboard.suggestions.FallbackSuggestionEngine
 import org.dark.keyboard.suggestions.SuggestionEngine
 import org.dark.keyboard.util.FileLoggingTree
+import org.dark.keyboard.util.finishAutocorrect
 import timber.log.Timber
 
 /**
@@ -133,8 +134,7 @@ class DarkIME2 : InputMethodService() {
 
         prefs = PreferenceManager.getDefaultSharedPreferences(this)
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
-        Timber.e("=== onCreate() CALLED ===")
-        Timber.i("DarkIME2 onCreate")
+        Timber.d("DarkIME2 onCreate")
 
         // Inicializar autocorrect + diccionario en background
         wordDict     = WordDictionary(this)
@@ -174,9 +174,8 @@ class DarkIME2 : InputMethodService() {
         Timber.i("=== onStartInput() mode=${profile.mode} reason=${profile.reason} inputType=${attribute?.inputType} ===")
 
         // Autocorrect: reset ghost-composing + ajustar según perfil
+        // Note: isEnabled is NOT overridden — it's the user's preference from Settings.
         autocorrect.isTerminalApp = isTerminalMode
-        // DON'T override isEnabled - it's the user's preference from Settings
-        // autocorrect.isEnabled = profile.useAutocorrect  ❌ REMOVED
         autocorrect.reset()
         terminalBuffer.clear()
         composingBroken = false
@@ -222,11 +221,27 @@ class DarkIME2 : InputMethodService() {
             "com.blink.terminal",   // Blink
             "net.xnano.android.sshclient" // SSH Client
         )
+
+        // Maps keyboard internal codes to KeyEvent codes for navigation/cursor keys.
+        // Replaces 10+ identical switch cases with a single map dispatch.
+        private val NAVIGATION_KEY_MAP = mapOf(
+            Key.CODE_TAB to KeyEvent.KEYCODE_TAB,
+            Key.CODE_ESCAPE to KeyEvent.KEYCODE_ESCAPE,
+            Key.CODE_FORWARD_DEL to KeyEvent.KEYCODE_FORWARD_DEL,
+            Key.CODE_HOME to KeyEvent.KEYCODE_MOVE_HOME,
+            Key.CODE_END to KeyEvent.KEYCODE_MOVE_END,
+            Key.CODE_PAGE_UP to KeyEvent.KEYCODE_PAGE_UP,
+            Key.CODE_PAGE_DOWN to KeyEvent.KEYCODE_PAGE_DOWN,
+            Key.CODE_DPAD_UP to KeyEvent.KEYCODE_DPAD_UP,
+            Key.CODE_DPAD_DOWN to KeyEvent.KEYCODE_DPAD_DOWN,
+            Key.CODE_DPAD_LEFT to KeyEvent.KEYCODE_DPAD_LEFT,
+            Key.CODE_DPAD_RIGHT to KeyEvent.KEYCODE_DPAD_RIGHT,
+        )
     }
     
     override fun onEvaluateFullscreenMode(): Boolean {
         val result = super.onEvaluateFullscreenMode()
-        Timber.e("=== onEvaluateFullscreenMode() = $result ===")
+        Timber.d("onEvaluateFullscreenMode() = $result")
         return false  // Force non-fullscreen mode
     }
     
@@ -259,7 +274,7 @@ class DarkIME2 : InputMethodService() {
     private var hasActiveSelection = false
     
     override fun onCreateInputView(): View? {
-        Timber.e("=== onCreateInputView CALLED ===")
+        Timber.d("onCreateInputView")
         
         val layout = layoutInflater.inflate(R.layout.keyboard_view, null) as LinearLayout
         inputViewContainer = layout
@@ -395,7 +410,7 @@ class DarkIME2 : InputMethodService() {
         if (alt) metaState = metaState or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
 
         val charLabel = if (code > 0 && code < 128) code.toChar().toString() else "?"
-        Timber.i(">>> handleKey: code=$code ($charLabel), shift=$shift, ctrl=$ctrl, alt=$alt, fn=$fn, metaState=$metaState")
+        Timber.d("handleKey: code=$code ($charLabel), shift=$shift, ctrl=$ctrl, alt=$alt, fn=$fn")
 
         when (code) {
 
@@ -606,59 +621,21 @@ class DarkIME2 : InputMethodService() {
             Key.CODE_ALT_LEFT -> { }
             Key.CODE_MODE_CHANGE -> {
                 lastActionWasAutocorrect = false
-                autocorrect.onFinishComposing(); ic.finishComposingText()
+                ic.finishAutocorrect(autocorrect)
                 switchLayout()
             }
             KEYCODE_ENTER -> {
                 lastActionWasAutocorrect = false
-                autocorrect.onFinishComposing(); ic.finishComposingText()
+                ic.finishAutocorrect(autocorrect)
                 terminalBuffer.clear()
                 learnFromCurrentText()
                 sendModifiedKeyDownUp(KeyEvent.KEYCODE_ENTER, shift, ctrl, alt, fn)
             }
-            Key.CODE_TAB -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_TAB, shift, ctrl, alt, fn)
-            }
-            Key.CODE_ESCAPE -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_ESCAPE, shift, ctrl, alt, fn)
-            }
-            Key.CODE_FORWARD_DEL -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_FORWARD_DEL, shift, ctrl, alt, fn)
-            }
-            Key.CODE_HOME -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_MOVE_HOME, shift, ctrl, alt, fn)
-            }
-            Key.CODE_END -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_MOVE_END, shift, ctrl, alt, fn)
-            }
-            Key.CODE_PAGE_UP -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_PAGE_UP, shift, ctrl, alt, fn)
-            }
-            Key.CODE_PAGE_DOWN -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_PAGE_DOWN, shift, ctrl, alt, fn)
-            }
-            Key.CODE_DPAD_UP -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_DPAD_UP, shift, ctrl, alt, fn)
-            }
-            Key.CODE_DPAD_DOWN -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_DPAD_DOWN, shift, ctrl, alt, fn)
-            }
-            Key.CODE_DPAD_LEFT -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_DPAD_LEFT, shift, ctrl, alt, fn)
-            }
-            Key.CODE_DPAD_RIGHT -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
-                sendModifiedKeyDownUp(KeyEvent.KEYCODE_DPAD_RIGHT, shift, ctrl, alt, fn)
+            in NAVIGATION_KEY_MAP -> {
+                // Navigation/cursor keys: finish composing, then dispatch the key event.
+                // Map dispatch avoids 10+ identical cases.
+                ic.finishAutocorrect(autocorrect)
+                sendModifiedKeyDownUp(NAVIGATION_KEY_MAP.getValue(code), shift, ctrl, alt, fn)
             }
             Key.CODE_CLOSE -> { requestHideSelf(0) }
             Key.CODE_SWITCH_INPUT -> {
@@ -666,7 +643,7 @@ class DarkIME2 : InputMethodService() {
                 imm.showInputMethodPicker()
             }
             in SimpleKeyboardView.KEYCODE_FKEY_F1..SimpleKeyboardView.KEYCODE_FKEY_F12 -> {
-                autocorrect.onFinishComposing(); ic.finishComposingText()
+                ic.finishAutocorrect(autocorrect)
                 val fKeyNumber = SimpleKeyboardView.KEYCODE_FKEY_F1 - code + 1
                 sendModifiedKeyDownUp(KeyEvent.KEYCODE_F1 + (fKeyNumber - 1), shift, ctrl, alt, fn)
             }
@@ -783,23 +760,32 @@ class DarkIME2 : InputMethodService() {
                             }
                         } else {
                             // Puntuación — finaliza composing
-                            // FIX: Obtener composingWord ANTES de onFinishComposing() que lo limpia
+                            // Obtener composingWord ANTES de onFinishComposing() que lo limpia
                             val composingWord = autocorrect.getComposing()
                             
                             ic.beginBatchEdit()
-                            ic.finishComposingText()  // Finish composing FIRST (confirma texto)
-                            autocorrect.onFinishComposing()  // Limpiar estado DESPUÉS
+                            ic.finishComposingText()  // Confirma texto del composing al IC
+                            autocorrect.onFinishComposing()
                             
-                            // Si el profile NO usa composing (WebView), el composingWord solo
-                            // existe en nuestro buffer interno — hay que commitearlo.
-                            // Si el profile SÍ usa composing (Standard), el composingWord ya
-                            // está en el IC via finishComposingText() — solo commitear el char.
+                            // Determine text to commit:
+                            // - WebView (useComposing=false): composingWord stays empty
+                            //   because onCharacter returns CommitDirect (each char committed
+                            //   individually). Just commit the punctuation char.
+                            // - Standard (useComposing=true): composingWord is ALREADY in IC
+                            //   via setComposingText + finishComposingText. Just commit the char.
+                            // - Defensive: if composingWord is non-empty AND not in IC, commit it.
                             val char = c.toString()
-                            val textToCommit = if (profile.useComposing) char else composingWord + char
+                            val needsComposingCommit = composingWord.isNotEmpty() && 
+                                !profile.useComposing
+                            val textToCommit = if (needsComposingCommit) composingWord + char else char
                             ic.commitText(textToCommit, 1)
                             ic.endBatchEdit()
                             
-                            expectedSelStart += textToCommit.length
+                            // Cursor math: 
+                            // finishComposingText advances cursor by composingWord.length
+                            // commitText advances by textToCommit.length
+                            // Total advance = composingWord.length + textToCommit.length
+                            expectedSelStart += composingWord.length + textToCommit.length
                             expectedSelEnd = expectedSelStart
                             if (isTerminalMode) terminalBuffer.clear()
                         }
@@ -915,13 +901,12 @@ class DarkIME2 : InputMethodService() {
     
     private fun getLayoutResourceId(): Int {
         val layout = prefs.getString("keyboard_layout", "pc")
-        Timber.i(">>> getLayoutResourceId: layout preference = '$layout'")
         val resourceId = when (layout) {
             "pc" -> R.xml.kbd_pc
             "compact" -> R.xml.kbd_compact
             else -> R.xml.kbd_pc  // Default to QWERTY Standard
         }
-        Timber.i(">>> returning resource ID: ${if (resourceId == R.xml.kbd_pc) "kbd_pc" else "kbd_compact"}")
+        Timber.d("Layout: preference='$layout', resolved to ${if (resourceId == R.xml.kbd_pc) "kbd_pc" else "kbd_compact"}")
         return resourceId
     }
 

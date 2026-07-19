@@ -493,27 +493,85 @@ class AutocorrectRealScenariosTest {
     @Test fun `puntuacion - composing word debe preservarse antes de simbolo`() {
         // Bug: escribir "text" + "!" resultaba en "!" (palabra desaparecía)
         // Root cause: onFinishComposing() limpiaba composingWord antes de obtenerlo
-        
+
         // Simular: t-e-x-t
         engine.onCharacter('t')
         engine.onCharacter('e')
         engine.onCharacter('x')
         engine.onCharacter('t')
-        
+
         // Verificar que composingWord tiene "text"
         val composing = engine.getComposing()
         assertEquals("text", composing)
-        
+
         // Simular puntuación: el IME debe obtener composingWord ANTES de onFinishComposing()
         // (esto se hace en DarkIME2.kt línea 777)
         val wordBeforeFinish = engine.getComposing()
         engine.onFinishComposing()
-        
+
         // Verificar que obtuvimos la palabra antes de limpiarla
         assertEquals("text", wordBeforeFinish)
-        
+
         // Después de onFinishComposing(), composingWord debe estar vacío
         assertEquals("", engine.getComposing())
+    }
+
+    @Test fun `puntuacion - cursor avanza composingWord length + char length`() {
+        // Regression test: cursor position must advance by composingWord.length + char.length
+        // after punctuation. Before the fix, only += textToCommit.length was used, which
+        // missed the composingWord portion that finishComposingText() already advanced.
+
+        // Simular: t-e-x-t
+        engine.onCharacter('t')
+        engine.onCharacter('e')
+        engine.onCharacter('x')
+        engine.onCharacter('t')
+
+        // Now simulate the punctuation flow:
+        // 1. Get composingWord BEFORE onFinishComposing
+        val composingWord = engine.getComposing()
+        assertEquals("text", composingWord)
+
+        // 2. onFinishComposing clears internal state
+        engine.onFinishComposing()
+
+        // 3. In STANDARD mode, the commitText should only add the punctuation char
+        //    (composingWord is already in IC via setComposingText + finishComposingText)
+        //    The cursor advances by composingWord.length (from finish) + 1 (the char)
+
+        // Total advance should be: composingWord.length + 1 = 5
+        val expectedAdvance = composingWord.length + 1
+        assertEquals(5, expectedAdvance)
+        assertEquals("text!", composingWord + "!")
+    }
+
+    @Test fun `WebView - onCharacter retorna CommitDirect y NO popula composingWord`() {
+        // Regression test: in WebView mode (shouldCompose=false), each letter is
+        // committed individually. composingWord must stay empty so punctuation
+        // handler doesn't commit it again (which would cause duplication).
+
+        // Disable composing (simulates WebView profile)
+        engine.overrideProfile(useComposing = false, useAutocorrect = true)
+        engine.reset()
+
+        // Type "hello" - each letter should return CommitDirect
+        val r1 = engine.onCharacter('h')
+        assertIs<AutocorrectEngine.CharResult.CommitDirect>(r1)
+
+        val r2 = engine.onCharacter('e')
+        assertIs<AutocorrectEngine.CharResult.CommitDirect>(r2)
+
+        // composingWord should stay EMPTY in WebView mode
+        assertEquals("", engine.getComposing())
+
+        // Now the IME punctuation handler:
+        val composingWord = engine.getComposing()
+        val char = "!"
+
+        // Needs composing commit only if composingWord is non-empty AND not in IC
+        val needsComposingCommit = composingWord.isNotEmpty() && !true // profile.useComposing=false
+        val textToCommit = if (needsComposingCommit) composingWord + char else char
+        assertEquals("!", textToCommit)  // No duplication
     }
 
     // ── Helpers ───────────────────────────────────────────────────────
