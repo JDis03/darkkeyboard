@@ -29,6 +29,7 @@ import org.dark.keyboard.suggestions.FallbackSuggestionEngine
 import org.dark.keyboard.suggestions.SuggestionEngine
 import org.dark.keyboard.util.FileLoggingTree
 import org.dark.keyboard.util.finishAutocorrect
+import org.dark.keyboard.util.finishAutocorrectIfActive
 import timber.log.Timber
 
 /**
@@ -318,9 +319,8 @@ class DarkIME2 : InputMethodService() {
 
                 if (composing.isNotEmpty()) {
                     // Reemplazar composing directamente — WebView-safe (no deleteSurroundingText)
-                    autocorrect.onFinishComposing()
                     ic.setComposingText(text, 1)
-                    ic.finishComposingText()
+                    ic.finishAutocorrectIfActive(autocorrect)
                     ic.commitText(" ", 1)
                     if (::suggestionEngine.isInitialized) {
                         val before = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
@@ -430,7 +430,7 @@ class DarkIME2 : InputMethodService() {
                     expectedSelEnd = undoCursorPos
 
                     ic.beginBatchEdit()
-                    ic.finishComposingText()
+                    ic.finishAutocorrect(autocorrect)
                     if (android.os.Build.VERSION.SDK_INT >= 34) {
                         // Reemplaza "sale " con "salte" — sin espacio al restaurar
                         ic.replaceText(startPos, endPos, lastTypedWordBeforeCorrection, 1, null)
@@ -451,8 +451,7 @@ class DarkIME2 : InputMethodService() {
                 }
                 
                 if (ctrl) {
-                    autocorrect.onFinishComposing()
-                    ic.finishComposingText()
+                    ic.finishAutocorrect(autocorrect)
                     deleteWord(ic)
                 } else if (!autocorrect.isEnabled) {
                     // Autocorrect OFF: simple backspace
@@ -509,21 +508,20 @@ class DarkIME2 : InputMethodService() {
                                 
                                 ic.endBatchEdit()
                             } else {
-                                ic.finishComposingText()
+                                ic.finishAutocorrect(autocorrect)
                                 sendSimpleKeyEvent(KeyEvent.KEYCODE_DEL)
                             }
                         }
                         is AutocorrectEngine.BackspaceResult.UpdateComposing -> {
                             if (result.remaining.isEmpty()) {
-                                ic.finishComposingText()
+                                ic.finishAutocorrect(autocorrect)
                                 expectedSelStart = ic.getTextBeforeCursor(100, 0)?.length ?: -1
                                 expectedSelEnd = expectedSelStart
                             } else {
                                 val ok = ic.setComposingText(result.remaining, 1)
                                 if (!ok) {
                                     Timber.w("Backspace setComposingText failed, resetting")
-                                    autocorrect.onFinishComposing()
-                                    ic.finishComposingText()
+                                    ic.finishAutocorrect(autocorrect)
                                     expectedSelStart = -1
                                 } else {
                                     expectedSelStart = ic.getTextBeforeCursor(100, 0)?.length 
@@ -609,8 +607,7 @@ class DarkIME2 : InputMethodService() {
                 }
                 
                 // No correction applied — commit space normally
-                autocorrect.onFinishComposing()
-                ic.finishComposingText()
+                ic.finishAutocorrect(autocorrect)
                 ic.commitText(" ", 1)
                 updateSuggestions()
             }
@@ -661,7 +658,7 @@ class DarkIME2 : InputMethodService() {
                         ic.commitText(ctrlByte, 1)
                         terminalBuffer.clear()
                     } else if (ctrl || alt) {
-                        autocorrect.onFinishComposing(); ic.finishComposingText()
+                        ic.finishAutocorrect(autocorrect)
                         val keycode = when (code.toChar().lowercaseChar()) {
                             in 'a'..'z' -> KeyEvent.KEYCODE_A + (code.toChar().lowercaseChar() - 'a')
                             ' ' -> KeyEvent.KEYCODE_SPACE
@@ -687,8 +684,7 @@ class DarkIME2 : InputMethodService() {
                             // Selection active? Commit directly, reset state
                             if (hasActiveSelection) {
                                 hasActiveSelection = false
-                                autocorrect.onFinishComposing()
-                                ic.finishComposingText()
+                                ic.finishAutocorrect(autocorrect)
                                 ic.commitText(char, 1)
                                 expectedSelStart = -1
                                 Timber.d("Selection replaced with '$char'")
@@ -743,8 +739,7 @@ class DarkIME2 : InputMethodService() {
                                         if (composingFailCount >= maxComposingFails) {
                                             composingBroken = true
                                             Timber.w("Composing broken — switching to direct commit")
-                                            autocorrect.onFinishComposing()
-                                            ic.finishComposingText()
+                                            ic.finishAutocorrect(autocorrect)
                                             ic.commitText(char, 1)
                                         }
                                         expectedSelStart = -1
@@ -760,32 +755,29 @@ class DarkIME2 : InputMethodService() {
                             }
                         } else {
                             // Puntuación — finaliza composing
-                            // Obtener composingWord ANTES de onFinishComposing() que lo limpia
+                            // Get composingWord BEFORE autocorrect.onFinishComposing() (which clears it).
                             val composingWord = autocorrect.getComposing()
-                            
-                            ic.beginBatchEdit()
-                            ic.finishComposingText()  // Confirma texto del composing al IC
-                            autocorrect.onFinishComposing()
-                            
-                            // Determine text to commit:
-                            // - WebView (useComposing=false): composingWord stays empty
-                            //   because onCharacter returns CommitDirect (each char committed
-                            //   individually). Just commit the punctuation char.
-                            // - Standard (useComposing=true): composingWord is ALREADY in IC
-                            //   via setComposingText + finishComposingText. Just commit the char.
-                            // - Defensive: if composingWord is non-empty AND not in IC, commit it.
                             val char = c.toString()
-                            val needsComposingCommit = composingWord.isNotEmpty() && 
-                                !profile.useComposing
-                            val textToCommit = if (needsComposingCommit) composingWord + char else char
-                            ic.commitText(textToCommit, 1)
-                            ic.endBatchEdit()
-                            
-                            // Cursor math: 
+
+                            // Delegate to testable handler. This ensures the exact
+                            // sequence of InputConnection calls is verified by tests.
+                            PunctuationHandler.commit(
+                                ic = ic,
+                                punctuationChar = char,
+                                composingWord = composingWord,
+                                useComposing = profile.useComposing,
+                                isTerminalMode = isTerminalMode,
+                            )
+
+                            // Clear autocorrect state AFTER commit (matches old behavior,
+                            // and the handler doesn't know about our autocorrect instance).
+                            autocorrect.onFinishComposing()
+
+                            // Cursor math:
                             // finishComposingText advances cursor by composingWord.length
-                            // commitText advances by textToCommit.length
-                            // Total advance = composingWord.length + textToCommit.length
-                            expectedSelStart += composingWord.length + textToCommit.length
+                            // commitText advances by char.length (= 1 for punctuation).
+                            // Total advance = composingWord.length + 1.
+                            expectedSelStart += composingWord.length + 1
                             expectedSelEnd = expectedSelStart
                             if (isTerminalMode) terminalBuffer.clear()
                         }
