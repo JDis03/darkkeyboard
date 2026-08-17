@@ -89,3 +89,9 @@ referencia/
 # ══════════════════════════════════════════════════════════════
 openspec/changes/*/
 !openspec/changes/archive/
+
+# Eclipse/Buildship IDE metadata
+.project
+.classpath
+.settings/
+.memory-project
