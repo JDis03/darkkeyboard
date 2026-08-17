@@ -384,6 +384,28 @@ class DarkIME2 : InputMethodService() {
                 handleKey(code, shift, ctrl, alt, fn)
             }
             override fun onText(text: CharSequence) {
+                // Arrow glyphs from dpad popups (▽→◁, △→▷) must move the cursor,
+                // not insert the literal glyph into the text field.
+                if (text.length == 1) {
+                    val dpadCode = when (text[0]) {
+                        '◁' -> Key.CODE_DPAD_LEFT
+                        '▷' -> Key.CODE_DPAD_RIGHT
+                        '▽' -> Key.CODE_DPAD_DOWN
+                        '△' -> Key.CODE_DPAD_UP
+                        else -> null
+                    }
+                    if (dpadCode != null) {
+                        val ms = keyboardView?.modifierState
+                        handleKey(
+                            dpadCode,
+                            ms?.isShiftActive() ?: false,
+                            ms?.isCtrlActive() ?: false,
+                            ms?.isAltActive() ?: false,
+                            ms?.isFnActive() ?: false
+                        )
+                        return
+                    }
+                }
                 currentInputConnection?.commitText(text, 1)
             }
         }

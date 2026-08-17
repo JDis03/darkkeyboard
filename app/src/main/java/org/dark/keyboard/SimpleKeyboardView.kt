@@ -272,9 +272,11 @@ class SimpleKeyboardView @JvmOverloads constructor(
 
     private fun getHintLabel(key: Key): String? {
         val pc = key.popupCharacters ?: return null
-        if (pc.length <= 1) return null
-        // Show first two non-digit characters as hint
-        return pc.takeUnless { it.length == 1 && it[0].isDigit() }?.take(2)
+        if (pc.isEmpty()) return null
+        // No hint for single-char digit popups; otherwise show up to 2 chars
+        // (single non-digit chars like ◁ are shown so the long-press is discoverable)
+        if (pc.length == 1 && pc[0].isDigit()) return null
+        return pc.take(2)
     }
 
     private fun getDisplayIcon(key: Key): String? = when (key.code) {
@@ -647,6 +649,9 @@ class SimpleKeyboardView @JvmOverloads constructor(
     
     private fun isPopupKey(key: Key?): Boolean {
         val label = key?.label ?: return false
+        // Any key with explicit popupCharacters gets a long-press popup
+        // (PopupPreview already prioritizes popupCharacters over hardcoded lists)
+        if (!key.popupCharacters.isNullOrEmpty()) return true
         return label in listOf(".", ",", "?", "!")
                 || (label.length == 1 && label[0].isDigit())
     }

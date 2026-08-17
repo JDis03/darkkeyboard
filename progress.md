@@ -1,9 +1,26 @@
+## 2026-08-17 — DarkKeyboard
+**Summary**: R5 de kbd_compact.xml reagrupada: eliminadas teclas ◁/▷ sueltas (causaban movimientos de cursor accidentales al escribir). ▽ y △ quedan como teclas directas a 10% con popup long-press para laterales (▽→◁, △→▷), sin isRepeatable (incompatible con popup en ACTION_DOWN). Space ampliado 34%→52%. Cambios Kotlin: isPopupKey() ahora acepta cualquier key con popupCharacters (antes hardcoded a .,?! y dígitos); getHintLabel() muestra hints de 1 char no-dígito (◁/▷ visibles bajo ▽/△); DarkIME2.onText() intercepta glifos ◁▷▽△ y los enruta a handleKey(DPAD_*) con modifierState actual (preserva shift+flecha para selección) en vez de insertar el glifo literal. Fila: Tab 10 + Ctrl 10 + . 8 + Space 52 + ▽ 10 + △ 10 = 100%.
+**Verified**: ./init.sh BUILD SUCCESSFUL, todos los tests pasan
+**Completed**: none
+---
+---
+## 2026-07-25 18:50 — DarkKeyboard
+**Summary**: Ajustes de layout PC Compact (kbd_compact.xml): R4 - eliminado △, ⇧ y ↵ ensanchados a 15%, letras z-m a 10% explícito. R5 - eliminado ?123, . movido entre Ctrl y Space (8%), △ agregado entre ▽ y ▷ (10%). Totales 100% en ambas filas.
+**Verified**: Revisión visual del XML aplicado correctamente
+**Completed**: none
+---
+---
+## 2026-07-24 09:06 — DarkKeyboard
+**Summary**: Multiple-session work. Fixed punctuation bug (composingWord preservation order verified against Gboard decompiled source). Fixed terminal suggestions bug (inputType=0 detection per Gboard kul.java). Added JaCoCo coverage pipeline (Gradle 8.14 → 8.14.5 upgrade fixed gradle/gradle#33389). Extracted PunctuationHandler from 420-line handleKey, added 6 new tests with MockInputConnection. Verified 172/172 tests passing, clean build reproducible, APK generated (44MB). Robolectric coverage shows 0% — documented as known limitation.
+**Verified**: ./gradlew clean (BUILD SUCCESSFUL 0.5s), ./gradlew assembleDebug createDebugUnitTestCoverageReport (BUILD SUCCESSFUL 10.97s), 172 tests pass 0 failures, APK 44M generated
+**Completed**: none
+---
+---
 ## 2026-07-15 06:27 — DarkKeyboard
 **Summary**: Final clean-build cycle verifying Gradle 8.14.5 + AGP 8.5.0 JaCoCo coverage pipeline works from scratch. Extracted PunctuationHandler from inline 420-line handleKey, added 6 new tests (172 total, 0 failures). JaCoCo HTML report generated. Robolectric reports 0% due to classloader limitation — documented honestly.
 **Verified**: ./gradlew clean assembleDebug createDebugUnitTestCoverageReport (BUILD SUCCESSFUL, 10.97s); 172 tests pass; APK 44MB; coverage HTML at app/build/reports/coverage/test/debug/index.html
 **Completed**: H0 (JaCoCo tooling via Gradle 8.14.5 — gradle/gradle#33389 fix), H1 (InputConnectionExtTest), H3/H4 (PunctuationHandlerTest with Mock InputConnection), H5 (PunctuationHandler extraction), H7 (DRY migration to finishAutocorrect extension)
 ---
-
 ## 2026-07-15 05:44 — DarkKeyboard
 **Summary**: Fixed terminal suggestions bug by analyzing Gboard source. Discovered terminals send inputType=0 (TYPE_NULL). Gboard blocks suggestions when inputType class is not TYPE_CLASS_TEXT. Added check for inputType=0 before other checks. This fixes terminal detection without needing package name. Clean build successful. All tests passing.
 **Verified**: ./gradlew test (BUILD SUCCESSFUL), ./gradlew clean assembleDebug (BUILD SUCCESSFUL)
