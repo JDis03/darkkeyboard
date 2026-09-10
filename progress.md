@@ -1,3 +1,15 @@
+## 2026-09-10 — DarkKeyboard
+**Summary**: Bug crítico en sugerencias/autocorrect resuelto. `CompactTrie.findByEditDistance()` (ruta en vivo de `DictSuggestionEngine.getSuggestions()` y `.getAutoCorrectionCandidate()`, confirmado vía DarkIME2.kt L579/L1052) cortaba el escaneo tras evaluar las primeras 2000 palabras del array (ordenado alfabéticamente), dejando ~75% del diccionario (letras e-z, ~6013/8013 palabras ES) matemáticamente inalcanzable para cualquier corrección de typo — verificado simulando el orden real de Kotlin en Python. Reemplazado el escaneo lineal con tope arbitrario por binary-search a los rangos alfabéticos de las letras compatibles (tecleada + vecinas QWERTY), correcto (cubre las 26 letras) y más rápido (no escanea letras incompatibles). Eliminado `firstLetterCompat()` duplicado/muerto en CompactTrie. Agregado `CompactTrieTest.kt` (10 tests nuevos, antes no existía suite dedicada) fijando palabras reales antes inalcanzables (gracias, problema, quiero, siempre, trabajo). TODO registrado para mejorar cold-start de bigrams (predicción de siguiente palabra pobre para usuarios nuevos sin historial).
+**Verified**: ./init.sh BUILD SUCCESSFUL; 182/182 tests pasan (172 previos + 10 nuevos CompactTrieTest), 0 fallos
+**Completed**: none
+---
+---
+## 2026-08-17 14:34 — DarkKeyboard
+**Summary**: Reagrupada R5 de kbd_compact.xml: eliminadas ◁/▷ sueltas que causaban movimientos de cursor accidentales. ▽/△ quedan directas a 10% con popup long-press para laterales (▽→◁, △→▷), Space ampliado a 52%. Kotlin: isPopupKey genérico por popupCharacters, hints de 1 char no-dígito, e interceptación de glifos de flecha en DarkIME2.onText que enruta a handleKey(DPAD_*) con modifierState (preserva shift+flecha). Commit 7b0d8bc + limpieza de metadata Eclipse en 4349391.
+**Verified**: ./init.sh BUILD SUCCESSFUL, todos los tests pasan; R5 suma 100% (Tab 10 + Ctrl 10 + . 8 + Space 52 + ▽ 10 + △ 10)
+**Completed**: none
+---
+---
 ## 2026-08-17 — DarkKeyboard
 **Summary**: R5 de kbd_compact.xml reagrupada: eliminadas teclas ◁/▷ sueltas (causaban movimientos de cursor accidentales al escribir). ▽ y △ quedan como teclas directas a 10% con popup long-press para laterales (▽→◁, △→▷), sin isRepeatable (incompatible con popup en ACTION_DOWN). Space ampliado 34%→52%. Cambios Kotlin: isPopupKey() ahora acepta cualquier key con popupCharacters (antes hardcoded a .,?! y dígitos); getHintLabel() muestra hints de 1 char no-dígito (◁/▷ visibles bajo ▽/△); DarkIME2.onText() intercepta glifos ◁▷▽△ y los enruta a handleKey(DPAD_*) con modifierState actual (preserva shift+flecha para selección) en vez de insertar el glifo literal. Fila: Tab 10 + Ctrl 10 + . 8 + Space 52 + ▽ 10 + △ 10 = 100%.
 **Verified**: ./init.sh BUILD SUCCESSFUL, todos los tests pasan

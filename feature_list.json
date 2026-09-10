@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "feat-suggestion-edit-distance-coverage",
+      "name": "Fix: sugerencias/autocorrect no alcanzaban 75% del diccionario",
+      "description": "CompactTrie.findByEditDistance() cortaba el escaneo alfabético tras 2000 palabras (de 8013), dejando inalcanzables las letras e-z para typo correction tanto en la barra de sugerencias como en autocorrect. Reemplazado por binary-search a rangos de letras QWERTY-compatibles. Agregado CompactTrieTest.kt (10 tests) para prevenir regresión.",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL 2026-09-10; 182/182 tests (10 nuevos); verificado con simulación Python del orden real de Kotlin que 6013/8013 palabras ES (letras e-z) eran inalcanzables antes del fix"
+    },
+    {
       "id": "feat-compact-r5-popup-arrows",
       "name": "Compact R5: lateral arrows via popup",
       "description": "Reagrupar fila 5 de kbd_compact.xml: eliminar ◁/▷ sueltas, dejar ▽/△ directas con popup long-press para laterales (▽→◁, △→▷), Space 52%. Incluye isPopupKey genérico por popupCharacters e interceptación de glifos de flecha en DarkIME2.onText para mover el cursor en vez de insertar el glifo.",

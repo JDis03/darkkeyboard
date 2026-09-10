@@ -87,11 +87,29 @@ class CompactTrie(private val context: Context, private val file: String = "dict
         return results.take(maxResults)
     }
 
+    // QWERTY adjacency map used by compatibleFirstLetters() to bound the search range.
+    private val qwertyAdjacent = mapOf(
+        'q' to "wa", 'w' to "qe", 'e' to "wr", 'r' to "et",
+        't' to "ry", 'y' to "tu", 'u' to "yi", 'i' to "uo",
+        'o' to "ip", 'p' to "o", 'a' to "qs", 's' to "aw",
+        'd' to "se", 'f' to "dr", 'g' to "ft", 'h' to "gy",
+        'j' to "hu", 'k' to "ji", 'l' to "ko", 'z' to "as",
+        'x' to "zs", 'c' to "xd", 'v' to "cf", 'b' to "vg",
+        'n' to "bh", 'm' to "nj"
+    )
+
     /**
      * Busca palabras similares a [typed] por edit distance (Damerau-Levenshtein).
      *
-     * Para cada keyword, esto itera sobre las ~8000 palabras del diccionario
-     * y calcula la distancia. Toma ~1-4ms.
+     * `words` está ordenado alfabéticamente, así que en vez de escanear
+     * linealmente con un tope arbitrario de N palabras (lo que dejaba fuera
+     * TODO lo posterior alfabéticamente a la letra de corte — ~75% del
+     * diccionario quedaba inalcanzable para cualquier typo de una palabra que
+     * empezara después de la 'd'), saltamos directo por binary search a los
+     * rangos alfabéticos de las letras compatibles con la primera letra
+     * tecleada (ella misma + vecinas QWERTY). Esto es a la vez correcto
+     * (cubre las 26 letras) y más rápido que el escaneo lineal anterior,
+     * porque solo visitamos palabras que ya sabemos que pueden calificar.
      *
      * Filtra por:
      *   - maxDist (1-2 típicamente)
@@ -111,36 +129,40 @@ class CompactTrie(private val context: Context, private val file: String = "dict
         val results = mutableListOf<Entry>()
         val window = maxOf(3, t.length - 2)..(t.length + 2)
 
-        var evaluated = 0
-        val maxEvaluations = 2000  // Limit to first 2000 words (performance optimization)
-
-        for (entry in words) {
-            if (evaluated++ > maxEvaluations) break  // Early exit to prevent lag
-            if (entry.word.length !in window) continue
-            if (entry.word == t) continue
-            if (!firstLetterCompat(t, entry.word)) continue
-
-            val d = damerauLevenshtein(t, entry.word)
-            if (d <= maxDist) results.add(entry)
+        for (letter in compatibleFirstLetters(t[0])) {
+            val range = letterRange(letter)
+            for (i in range) {
+                val entry = words[i]
+                if (entry.word.length !in window) continue
+                if (entry.word == t) continue
+                val d = damerauLevenshtein(t, entry.word)
+                if (d <= maxDist) results.add(entry)
+            }
         }
 
         results.sortByDescending { it.freq }
         return results.take(maxResults)
     }
 
-    private fun firstLetterCompat(typed: String, correction: String): Boolean {
-        val t = typed[0]; val c = correction[0]
-        if (t == c) return true
-        val adjacent = mapOf(
-            'q' to "wa", 'w' to "qe", 'e' to "wr", 'r' to "et",
-            't' to "ry", 'y' to "tu", 'u' to "yi", 'i' to "uo",
-            'o' to "ip", 'p' to "o", 'a' to "qs", 's' to "aw",
-            'd' to "se", 'f' to "dr", 'g' to "ft", 'h' to "gy",
-            'j' to "hu", 'k' to "ji", 'l' to "ko", 'z' to "as",
-            'x' to "zs", 'c' to "xd", 'v' to "cf", 'b' to "vg",
-            'n' to "bh", 'm' to "nj"
-        )
-        return adjacent[t]?.contains(c) == true
+    /** [c] mismo + vecinas QWERTY, sin duplicados. */
+    private fun compatibleFirstLetters(c: Char): List<Char> =
+        (listOf(c) + (qwertyAdjacent[c]?.toList() ?: emptyList())).distinct()
+
+    /** Rango [lo, hi) de índices en [words] cuyo `word` empieza con [letter]. */
+    private fun letterRange(letter: Char): IntRange {
+        val lo = lowerBound(letter.toString())
+        val hi = lowerBound((letter + 1).toString())
+        return lo until hi
+    }
+
+    /** Primer índice `i` tal que `words[i].word >= prefix` (binary search). */
+    private fun lowerBound(prefix: String): Int {
+        var lo = 0; var hi = words.size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            if (words[mid].word < prefix) lo = mid + 1 else hi = mid
+        }
+        return lo
     }
 
     /**
