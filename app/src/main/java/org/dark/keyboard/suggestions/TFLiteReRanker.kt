@@ -17,14 +17,22 @@ import java.nio.channels.FileChannel
  *
  * ── Arquitectura ─────────────────────────────────────────────────────────────
  *
- *   Trie → top-20 candidatos [~1ms]
+ *   Trie → top-20 candidatos YA ORDENADOS por Fase 1+2 [~1ms]
  *       ↓
  *   T5 embed(context)       → ctxEmb  [float[512]]
- *   T5 embed(word)          → wordEmb [float[512]]
+ *   T5 embed(word) (cacheado — no depende del contexto) → wordEmb [float[512]]
  *       ↓
- *   score_i = cosine_similarity(ctxEmb, wordEmb)
+ *   t5Score_i = cosine_similarity(ctxEmb, wordEmb)
  *       ↓
- *   Top-3 reordenados
+ *   fuseRankings(): Reciprocal Rank Fusion combina el rank de Fase 1+2
+ *   (orden de entrada) con el rank de T5 — NO reemplaza el orden de Fase 1+2,
+ *   lo afina. La cosine similarity de un encoder mean-pooled mide parecido
+ *   semántico/temático, una señal más débil y ruidosa que freq+bigram+historial
+ *   para predecir "qué palabra sigue"; por eso pesa menos (W_PHASE12 > W_T5)
+ *   y solo puede reordenar candidatos ya razonables, no invertir el ranking
+ *   estadístico entero.
+ *       ↓
+ *   Top-N final
  *
  * ── Modelo TFLite ────────────────────────────────────────────────────────────
  *
@@ -47,11 +55,70 @@ class TFLiteReRanker(private val context: Context) : ReRanker {
         private const val IN_TOKEN_IDS  = "encoder_token_ids"
         private const val IN_MASK       = "encoder_padding_mask"
         private const val OUT_EMBEDDING = "output_0"
+
+        // Cache LRU de embeddings por palabra — el embedding de una palabra NO
+        // depende del contexto, y las mismas ~50 palabras funcionales (que, el,
+        // la, de, en...) aparecen como candidatas en casi cada sugerencia.
+        private const val EMBEDDING_CACHE_SIZE = 300
+
+        // RRF (Reciprocal Rank Fusion, Cormack et al. 2009) — k=60 es el valor
+        // estándar de la literatura, evita sobre-ponderar el rank #1 vs #2.
+        private const val RRF_K = 60.0
+
+        // Fase 1+2 (frecuencia+bigram+historial del usuario) es la señal
+        // principal, ya afinada y confiable. T5 aporta contexto semántico pero
+        // es más ruidoso — pesa menos para que solo afine el orden entre
+        // candidatos ya razonables, sin poder invertirlo por completo.
+        private const val W_PHASE12 = 0.65
+        private const val W_T5      = 0.35
+
+        /**
+         * Combina el ranking de Fase 1+2 (orden de entrada de [candidates], el
+         * mejor primero) con las cosine similarities de T5 vía Reciprocal Rank
+         * Fusion, en vez de un promedio de scores crudos.
+         *
+         * Por qué RRF y no promediar magnitudes directamente: el score de
+         * Fase 1+2 (suma de corpus+user+bigram, sin cota superior) y la cosine
+         * similarity de T5 (-1..1) viven en escalas incomparables — promediarlas
+         * requeriría calibrar pesos por escala, frágil y dependiente de los
+         * datos. RRF fusiona por POSICIÓN en cada ranking, no por magnitud,
+         * evitando ese problema.
+         *
+         * Función pura (sin dependencia de Android/TFLite) para poder testearla
+         * sin Robolectric ni el modelo real de 34MB.
+         */
+        internal fun fuseRankings(
+            candidates: List<String>,
+            t5Scores: Map<String, Float>
+        ): List<String> {
+            if (t5Scores.isEmpty()) return candidates
+
+            val t5RankByWord = t5Scores.entries
+                .sortedByDescending { it.value }
+                .mapIndexed { rank, entry -> entry.key to rank }
+                .toMap()
+
+            return candidates.mapIndexed { phase12Rank, word ->
+                val phase12Rrf = 1.0 / (RRF_K + phase12Rank)
+                val t5Rank = t5RankByWord[word]
+                val t5Rrf = if (t5Rank != null) 1.0 / (RRF_K + t5Rank) else 0.0
+                word to (W_PHASE12 * phase12Rrf + W_T5 * t5Rrf)
+            }.sortedByDescending { it.second }.map { it.first }
+        }
     }
 
     private var interpreter : Interpreter? = null
     private var tokenizer   : SentencePieceTokenizer? = null
     private val lock = Any()
+
+    // word (tal cual aparece en candidates) → embedding. Ver EMBEDDING_CACHE_SIZE.
+    private val embeddingCache = object : LinkedHashMap<String, FloatArray>(
+        EMBEDDING_CACHE_SIZE, 0.75f, true
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>?): Boolean {
+            return size > EMBEDDING_CACHE_SIZE
+        }
+    }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -111,20 +178,28 @@ class TFLiteReRanker(private val context: Context) : ReRanker {
         return try {
             val ctxEmb = embed(context) ?: return candidates
 
-            val scored = candidates.mapNotNull { word ->
-                val wordEmb = embed(word) ?: return@mapNotNull null
-                val score   = cosineSimilarity(ctxEmb, wordEmb)
+            // Embeddings de palabra cacheados (no dependen del contexto) —
+            // ctxEmb SÍ cambia en cada tecla, no se cachea.
+            val t5Scores = candidates.mapNotNull { word ->
+                val wordEmb = getOrComputeEmbedding(word) ?: return@mapNotNull null
+                val score = cosineSimilarity(ctxEmb, wordEmb)
                 Timber.v("T5 '$word' score=${"%.4f".format(score)}")
                 word to score
-            }
+            }.toMap()
 
-            if (scored.isEmpty()) candidates
-            else scored.sortedByDescending { it.second }.map { it.first }
+            if (t5Scores.isEmpty()) candidates else fuseRankings(candidates, t5Scores)
 
         } catch (e: Exception) {
             Timber.e(e, "Rerank failed")
             candidates
         }
+    }
+
+    private fun getOrComputeEmbedding(word: String): FloatArray? {
+        embeddingCache[word]?.let { return it }
+        val emb = embed(word) ?: return null
+        embeddingCache[word] = emb
+        return emb
     }
 
     // ── Inferencia ────────────────────────────────────────────────────────────
@@ -177,6 +252,7 @@ class TFLiteReRanker(private val context: Context) : ReRanker {
         try { interpreter?.close() } catch (_: Exception) {}
         interpreter = null
         tokenizer   = null
+        embeddingCache.clear()
         isAvailable = false
         Timber.d("T5 ReRanker closed")
     }
