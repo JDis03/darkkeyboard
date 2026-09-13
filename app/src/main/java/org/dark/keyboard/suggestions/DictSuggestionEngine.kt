@@ -368,7 +368,7 @@ class DictSuggestionEngine(
         
         // Check cache first (avoid expensive edit distance search)
         autocorrectCache[typed]?.let {
-            Timber.v("Autocorrect: cache hit for '$typed'")
+            Timber.v("Autocorrect: cache hit (len=${typed.length})")
             return it
         }
         
@@ -378,7 +378,7 @@ class DictSuggestionEngine(
         // Si la palabra existe en el diccionario (cualquier frecuencia), NO corregir
         // Solo corregir typos reales (palabras que NO existen en el diccionario)
         if (typedFreq > 0) {
-            Timber.d("Autocorrect: '$typed' is valid word (freq=$typedFreq), no correction")
+            Timber.d("Autocorrect: valid word (len=${typed.length}, freq=$typedFreq), no correction")
             val result = AutoCorrectionCandidate(typedWord, false, 0f)
             autocorrectCache[typed] = result
             return result
@@ -391,7 +391,7 @@ class DictSuggestionEngine(
                 shouldAutocorrect = true
             )
             if (AutocorrectGuards.shouldSkip(typedWord, context, pd)) {
-                Timber.d("Autocorrect: '$typed' skipped by safety guards")
+                Timber.d("Autocorrect: skipped by safety guards (len=${typed.length})")
                 val result = AutoCorrectionCandidate(typedWord, false, 0f)
                 autocorrectCache[typed] = result
                 return result
@@ -402,7 +402,7 @@ class DictSuggestionEngine(
         val candidates = trie.findByEditDistance(typed, maxDist = autocorrectMaxEdit, maxResults = 5)
         
         if (candidates.isEmpty()) {
-            Timber.d("Autocorrect: no candidates for '$typed'")
+            Timber.d("Autocorrect: no candidates (len=${typed.length})")
             val result = AutoCorrectionCandidate(typedWord, false, 0f)
             autocorrectCache[typed] = result
             return result
@@ -454,9 +454,9 @@ class DictSuggestionEngine(
         val shouldCorrect = checks.isEmpty()
         
         if (shouldCorrect) {
-            Timber.d("Autocorrect: '$typed' → '${topCandidate.word}' (confidence=${"%.2f".format(confidence)}, freq=$suggestionFreq)")
+            Timber.d("Autocorrect: correcting (typedLen=${typed.length} → suggestionLen=${topCandidate.word.length}, confidence=${"%.2f".format(confidence)}, freq=$suggestionFreq)")
         } else {
-            Timber.d("Autocorrect: '$typed' NOT corrected to '${topCandidate.word}': ${checks.joinToString(", ")}")
+            Timber.d("Autocorrect: NOT corrected (typedLen=${typed.length}, suggestionLen=${topCandidate.word.length}): ${checks.joinToString(", ")}")
         }
         
         val result = AutoCorrectionCandidate(

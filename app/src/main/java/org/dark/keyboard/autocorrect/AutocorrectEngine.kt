@@ -281,7 +281,7 @@ class AutocorrectEngine(
      *   Esto evita que autocorrect y la barra elijan palabras distintas.
      */
     fun onSpace(textBeforeCursor: String, suggestionHint: String? = null): SpaceResult {
-        Timber.d("onSpace called: textBeforeCursor='$textBeforeCursor', composingWord='$composingWord', skip=$skipCurrentWord")
+        Timber.d("onSpace called: textBeforeCursor len=${textBeforeCursor.length}, composingWord len=${composingWord.length}, skip=$skipCurrentWord")
         
         // ── CRITICAL FIX: Solo autocorregir palabras que fueron COMPUESTAS ────
         // Si composingWord está vacío, significa que:
@@ -308,7 +308,7 @@ class AutocorrectEngine(
         // Si el usuario hizo undo en esta palabra, NO autocorregir
         // El flag se resetea aquí para la próxima palabra
         if (skipCurrentWord) {
-            Timber.d("Skipping autocorrect for '$word' (user rejected previous correction)")
+            Timber.d("Skipping autocorrect (user rejected previous correction), word len=${word.length}")
             skipCurrentWord = false
             return SpaceResult.Normal
         }
@@ -344,7 +344,7 @@ class AutocorrectEngine(
             val pair = "${corr.original.lowercase()}→${corr.corrected.lowercase()}"
             sessionRejected.add(pair)
             skipCurrentWord = true
-            Timber.d("Session reject: $pair, skipCurrentWord=true")
+            Timber.d("Session reject recorded, skipCurrentWord=true")
             return BackspaceResult.UndoCorrection(corr)
         }
 
@@ -438,7 +438,7 @@ class AutocorrectEngine(
         if (hint != null) {
             val h = hint.lowercase().trim()
             val hintDist = levenshteinSimple(t, h)
-            Timber.d("Hint check: '$t' → hint='$h' dist=$hintDist typedInDict=$typedIsInDict")
+            Timber.d("Hint check: typedLen=${t.length} hintLen=${h.length} dist=$hintDist typedInDict=$typedIsInDict")
             
             // El hint debe ser una CORRECCIÓN, no una predicción.
             // Una predicción tendría dist muy alto (palabras completamente diferentes)
@@ -463,7 +463,7 @@ class AutocorrectEngine(
                     
                     // Solo aplicar hint si la palabra tipada es un error
                     if (!typedIsInDict && hintFreq >= MIN_HINT_FREQ) {
-                        Timber.d("  ✓ USING HINT: '$t' → '$h'")
+                        Timber.d("  ✓ USING HINT (typedLen=${t.length} → hintLen=${h.length})")
                         return preserveCase(typed, h)
                     } else if (typedIsInDict) {
                         Timber.d("  ✗ Hint skipped: typed word is in dict (freq=$typedFreq)")
@@ -496,7 +496,7 @@ class AutocorrectEngine(
         //
         // Si no hay hint válido, preferimos NO corregir antes que corregir mal.
         // El usuario puede seleccionar manualmente de la barra de sugerencias.
-        Timber.d("No hint correction available for '$t', skipping autocorrect")
+        Timber.d("No hint correction available (typedLen=${t.length}), skipping autocorrect")
         return null
     }
 

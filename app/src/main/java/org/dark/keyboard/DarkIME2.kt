@@ -172,6 +172,9 @@ class DarkIME2 : InputMethodService() {
         // Clasificar el campo actual y ajustar comportamiento
         profile = AppInputProfile.classify(attribute)
         isTerminalMode = profile.mode == AppInputProfile.Mode.TERMINAL
+        // Seguridad: DIRECT cubre password/PIN/numérico/URI/email/etc. — nunca persistir
+        // logs a disco mientras el campo activo pueda contener datos sensibles.
+        fileLoggingTree?.sensitiveModeActive = profile.mode == AppInputProfile.Mode.DIRECT
         Timber.i("=== onStartInput() mode=${profile.mode} reason=${profile.reason} inputType=${attribute?.inputType} ===")
 
         // Autocorrect: reset ghost-composing + ajustar según perfil
@@ -431,8 +434,11 @@ class DarkIME2 : InputMethodService() {
         if (ctrl) metaState = metaState or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
         if (alt) metaState = metaState or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
 
-        val charLabel = if (code > 0 && code < 128) code.toChar().toString() else "?"
-        Timber.d("handleKey: code=$code ($charLabel), shift=$shift, ctrl=$ctrl, alt=$alt, fn=$fn")
+        // Seguridad: nunca loguear el caracter real (code ES el valor ASCII para
+        // letras/digitos/puntuacion) — solo se loguea el code para teclas
+        // especiales (delete, enter, etc.), que no revelan contenido tecleado.
+        val isPrintableChar = code in 32..126
+        Timber.d("handleKey: code=${if (isPrintableChar) "<char>" else code}, shift=$shift, ctrl=$ctrl, alt=$alt, fn=$fn")
 
         when (code) {
 
@@ -467,7 +473,7 @@ class DarkIME2 : InputMethodService() {
                     sessionRejectedAutocorrectPairs.add("$lastTypedWordBeforeCorrection→$lastCorrectedWord")
                     lastActionWasAutocorrect = false
 
-                    Timber.i("Autocorrect undo: '$lastCorrectedWord' → '$lastTypedWordBeforeCorrection'")
+                    Timber.i("Autocorrect undo: (${lastCorrectedWord.length} chars) → (${lastTypedWordBeforeCorrection.length} chars)")
                     updateSuggestions()
                     return
                 }
@@ -509,22 +515,22 @@ class DarkIME2 : InputMethodService() {
                                         autocorrect.restoreComposing(r.original)
                                         expectedSelStart = ic.getTextBeforeCursor(1000, 0)?.length 
                                             ?: expectedSelStart
-                                        Timber.i("Undo: '${r.corrected}' → '${r.original}' (deleted ${actuallyDeleted} chars)")
+                                        Timber.i("Undo: (${r.corrected.length} chars) → (${r.original.length} chars) (deleted ${actuallyDeleted} chars)")
                                     } else {
                                         Timber.w("Undo setComposingText failed, word may be duplicated")
                                     }
                                 } else {
                                     // Falló: deleteSurroundingText no borró todo
                                     Timber.w("Undo deleteSurroundingText failed: expected ${expectedToDelete} but deleted ${actuallyDeleted}")
-                                    Timber.w("  textBefore: '${textBeforeUndo.takeLast(20)}'")
-                                    Timber.w("  textAfter: '${textAfterDelete.takeLast(20)}'")
+                                    Timber.w("  textBefore length: ${textBeforeUndo.length}")
+                                    Timber.w("  textAfter length: ${textAfterDelete.length}")
                                     
                                     // Fallback: intentar setComposingText sobre lo que quedó
                                     // Puede quedar "oosea" pero al menos está en composing y usuario puede corregir
                                     val ok = ic.setComposingText(r.original, 1)
                                     if (ok) {
                                         autocorrect.restoreComposing(r.original)
-                                        Timber.w("Undo fallback: composed '${r.original}' over remaining text")
+                                        Timber.w("Undo fallback: composed (${r.original.length} chars) over remaining text")
                                     }
                                 }
                                 
@@ -622,7 +628,7 @@ class DarkIME2 : InputMethodService() {
                         val cleanContext = textBefore.trimEnd().removeSuffix(composing).trimEnd()
                         suggestionEngine.onSuggestionAccepted(candidate.suggestion, cleanContext)
 
-                        Timber.i("Autocorrect: '$composing' → '${candidate.suggestion}' (confidence=${candidate.confidence})")
+                        Timber.i("Autocorrect: (${composing.length} chars) → (${candidate.suggestion.length} chars) (confidence=${candidate.confidence})")
                         updateSuggestions()
                         return
                     }
@@ -709,7 +715,7 @@ class DarkIME2 : InputMethodService() {
                                 ic.finishAutocorrect(autocorrect)
                                 ic.commitText(char, 1)
                                 expectedSelStart = -1
-                                Timber.d("Selection replaced with '$char'")
+                                Timber.d("Selection replaced with 1 char")
                                 updateSuggestions()
                                 return
                             }
@@ -731,16 +737,16 @@ class DarkIME2 : InputMethodService() {
                             
                             // Autocorrect disabled? Direct commit (no composing/underline)
                             // Suggestions still work via textBeforeCursor
-                            Timber.d("Letter '$char': autocorrect.isEnabled=${autocorrect.isEnabled}")
+                            Timber.d("Letter key: autocorrect.isEnabled=${autocorrect.isEnabled}")
                             if (!autocorrect.isEnabled) {
-                                Timber.d(">>> DIRECT COMMIT '$char' (autocorrect OFF)")
+                                Timber.d(">>> DIRECT COMMIT (autocorrect OFF)")
                                 ic.commitText(char, 1)
                                 expectedSelStart += 1
                                 updateSuggestions()
                                 return
                             }
                             
-                            Timber.d(">>> COMPOSING '$char' (autocorrect ON)")
+                            Timber.d(">>> COMPOSING (autocorrect ON)")
                             
                             // Composing broken (IC doesn't support it)? Direct commit
                             if (composingBroken) {

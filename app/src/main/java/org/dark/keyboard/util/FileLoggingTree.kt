@@ -35,6 +35,16 @@ class FileLoggingTree(private val context: Context) : Timber.Tree() {
     private var currentLogFile: File? = null
     private var fileWriter: FileWriter? = null
 
+    /**
+     * Defensa en profundidad: cuando el campo activo es sensible (password, PIN,
+     * numérico, etc. — ver AppInputProfile.Mode.DIRECT), DarkIME2 pone este flag
+     * en true y el log() de abajo deja de escribir a disco por completo mientras
+     * dure. Los mensajes individuales ya NO deberían llevar contenido tecleado
+     * (ver AGENTS.md / decisión de seguridad "no-content-logging"), pero este
+     * flag cubre el caso de que algún log futuro se agregue por error.
+     */
+    @Volatile var sensitiveModeActive: Boolean = false
+
     init {
         initLogFile()
         cleanOldLogs()
@@ -89,6 +99,7 @@ class FileLoggingTree(private val context: Context) : Timber.Tree() {
     }
 
     override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+        if (sensitiveModeActive) return  // No persistir nada mientras el campo activo es sensible
         try {
             rotateIfNeeded()
 

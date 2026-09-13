@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "feat-security-no-content-logging",
+      "name": "Seguridad: eliminar logging de contenido tecleado (keylogger no intencional)",
+      "description": "Review de seguridad encontró que FileLoggingTree persistia a disco TODOS los niveles de Timber sin gate de build, y 23 call-sites en DarkIME2/AutocorrectEngine/DictSuggestionEngine interpolaban directamente caracteres tecleados, palabras compuestas/corregidas o hasta 20 chars de texto alrededor del cursor -- incluso en campos de password, ya que AppInputProfile solo bloquea sugerencias/autocorrect ahi, no el logging. SettingsActivity tiene botones para compartir esos logs via FileProvider a cualquier app. Fix: redactados los 23 call-sites a longitudes/metadata (nunca contenido); agregado FileLoggingTree.sensitiveModeActive que DarkIME2.onStartInput() activa en profile.mode==DIRECT (password/PIN/numerico/URI/email/etc.) y bloquea toda escritura a disco como defensa en profundidad.",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL 2026-09-13; 190/190 tests sin regresion; grep confirma cero interpolaciones de contenido tecleado restantes en Timber calls de los 3 archivos tocados"
+    },
+    {
       "id": "feat-t5-reranker-rrf-blend",
       "name": "T5 reranker: blend con RRF en vez de override total + cache embeddings",
       "description": "TFLiteReRanker.rerank() reemplazaba por completo el orden de Fase 1+2 (frecuencia+bigram+historial) con el ranking puro de cosine similarity T5 — señal más débil/ruidosa. Reemplazado por Reciprocal Rank Fusion (RRF, k=60, W_PHASE12=0.65/W_T5=0.35) que fusiona ambos rankings por posición sin poder invertir diferencias estadísticas grandes. Agregado cache LRU de embeddings por palabra (300 entradas). fuseRankings() extraída como función pura testable (TFLiteReRankerFusionTest.kt, 8 tests).",
