@@ -67,6 +67,26 @@ object ModelDownloader {
         var completed = 0
         val mainHandler = Handler(Looper.getMainLooper())
 
+        // Seguridad: todos los archivos están en disco, pero eso NO significa que
+        // sean el modelo real — podrían venir corruptos (red inestable) o haber
+        // sido manipulados. Nunca reportar éxito sin antes verificar el checksum
+        // SHA256 del .tflite. verifyChecksum() lee ~34MB, por eso corre en background;
+        // si no matchea, se borra el archivo (nunca queda un modelo no verificado
+        // en disco) y se reporta error en vez de éxito.
+        fun verifyAndFinish() {
+            Thread {
+                if (verifyChecksum(context)) {
+                    mainHandler.post { onComplete() }
+                } else {
+                    modelFile(context).delete()
+                    Timber.e("Downloaded model failed checksum verification — file deleted")
+                    mainHandler.post {
+                        onError("Model verification failed (checksum mismatch) — file deleted, please retry")
+                    }
+                }
+            }.start()
+        }
+
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
@@ -84,7 +104,7 @@ object ModelDownloader {
                         Timber.i("Download $completed/${FILES.size} complete")
                         if (completed == FILES.size) {
                             try { ctx.unregisterReceiver(this) } catch (_: Exception) {}
-                            mainHandler.post { onComplete() }
+                            verifyAndFinish()
                         }
                     } else if (status == DownloadManager.STATUS_FAILED) {
                         val reasonCol = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
@@ -116,8 +136,8 @@ object ModelDownloader {
             if (destFile.exists()) {
                 completed++
                 if (completed == FILES.size) {
-                    context.unregisterReceiver(receiver)
-                    onComplete()
+                    try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+                    verifyAndFinish()
                     return
                 }
                 return@forEach

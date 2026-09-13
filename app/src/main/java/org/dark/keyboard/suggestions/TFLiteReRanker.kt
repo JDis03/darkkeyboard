@@ -129,6 +129,19 @@ class TFLiteReRanker(private val context: Context) : ReRanker {
             return
         }
 
+        // Seguridad: nunca cargar un .tflite sin verificar su integridad primero,
+        // sin importar cómo llegó a disco (descarga fresca ya verificada por
+        // ModelDownloader, descarga de una versión anterior a este check, archivo
+        // corrupto por I/O, o manipulado). Un flatbuffer corrupto cargado en el
+        // Interpreter nativo puede crashear el proceso; uno manipulado podría ser
+        // un vector de ataque. Se borra y se aborta la inicialización en vez de
+        // arriesgarse a cargarlo.
+        if (!ModelDownloader.verifyChecksum(context)) {
+            Timber.e("T5 model checksum mismatch — deleting, AI re-ranking disabled until re-download")
+            modelFile.delete()
+            return
+        }
+
         try {
             tokenizer = SentencePieceTokenizer(context).also { it.load() }
             if (tokenizer?.isReady != true) {

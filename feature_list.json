@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "feat-security-verify-model-checksum",
+      "name": "Seguridad: verificar checksum SHA256 del modelo T5 descargado",
+      "description": "ModelDownloader.verifyChecksum() estaba completamente implementado (comparacion SHA256 contra EXPECTED_CHECKSUM, generado automaticamente por ml_pipeline/train_model.py en cada export del modelo) pero nunca se llamaba desde ningun lado -- el .tflite de 34MB descargado desde GitHub Releases se cargaba directo en el Interpreter de TFLite sin verificar integridad. Conectado en dos puntos independientes: (1) ModelDownloader.download()/verifyAndFinish() tras toda descarga, borra el archivo y reporta error via onError si no coincide; (2) TFLiteReRanker.initialize() justo antes de mapear el archivo al Interpreter nativo -- cubre tambien modelos que ya estaban en disco de antes de este fix. Limitacion conocida: spiece.model (vocab SentencePiece) no tiene checksum de referencia en el pipeline de entrenamiento, sigue sin verificarse (TODO de seguimiento agregado).",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL 2026-09-13; 196/196 tests (6 nuevos ModelDownloaderChecksumTest, incluye verificacion de formato de EXPECTED_CHECKSUM via reflexion); verificado por lectura de ml_pipeline/train_model.py que EXPECTED_CHECKSUM es generado automaticamente (no un valor arbitrario/desactualizado)"
+    },
+    {
       "id": "feat-security-no-content-logging",
       "name": "Seguridad: eliminar logging de contenido tecleado (keylogger no intencional)",
       "description": "Review de seguridad encontró que FileLoggingTree persistia a disco TODOS los niveles de Timber sin gate de build, y 23 call-sites en DarkIME2/AutocorrectEngine/DictSuggestionEngine interpolaban directamente caracteres tecleados, palabras compuestas/corregidas o hasta 20 chars de texto alrededor del cursor -- incluso en campos de password, ya que AppInputProfile solo bloquea sugerencias/autocorrect ahi, no el logging. SettingsActivity tiene botones para compartir esos logs via FileProvider a cualquier app. Fix: redactados los 23 call-sites a longitudes/metadata (nunca contenido); agregado FileLoggingTree.sensitiveModeActive que DarkIME2.onStartInput() activa en profile.mode==DIRECT (password/PIN/numerico/URI/email/etc.) y bloquea toda escritura a disco como defensa en profundidad.",
