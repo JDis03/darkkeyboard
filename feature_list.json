@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "feat-stability-tflite-close-race",
+      "name": "Estabilidad: eliminar race de cierre del Interpreter TFLite en onDestroy",
+      "description": "DarkIME2.onDestroy() llamaba a suggestionEngine.close() (cierra el Interpreter nativo de TFLite) directamente, sin relacion con inferDispatcher (el dispatcher single-thread donde corren las inferencias T5). Cancelar suggestionJob no interrumpe una llamada nativa bloqueante (interp.run()) ya en curso -- la cancelacion de coroutines es cooperativa, no preemptiva. Si el IME se destruye justo mientras una inferencia sigue corriendo, cerrar el Interpreter en paralelo es undefined behavior nativo (riesgo real de crash). Fix: el close() ahora se encola con runBlocking(inferDispatcher) -- al ser el MISMO dispatcher de un solo hilo (limitedParallelism(1)) que ejecuta las inferencias, garantiza orden FIFO sin necesitar un mutex explicito; agregado withTimeoutOrNull(2000ms) como red de seguridad para no bloquear el main thread indefinidamente en un caso patologico.",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL 2026-09-17; 197/197 tests sin regresion (1 nuevo, InferDispatcherCloseOrderingTest, usa el mismo tipo de dispatcher real que produccion con senalizacion via CountDownLatch en vez de sleeps puros para validar el invariante de orden FIFO)"
+    },
+    {
       "id": "feat-security-backup-exclusion-rules",
       "name": "Seguridad: excluir contenido tecleado del backup automatico de Android",
       "description": "android:allowBackup no estaba declarado (default true), sin reglas de exclusion -- personal_dictionary (SharedPreferences con vocabulario agregado por el usuario) y dict_engine_prefs (SharedPreferences con userFreqByLang/bigramsByLang -- historial de tecleo serializado) se incluian sin restriccion en Auto Backup. En vez de allowBackup=false a secas (degradaria la UX de restaurar las preferencias de configuracion del teclado, que no son sensibles), se agregaron backup_rules.xml (formato legacy fullBackupContent, API 23-30) y data_extraction_rules.xml (formato nuevo, API 31+, cubre cloud-backup Y device-transfer por separado) excluyendo explicitamente: personal_dictionary.xml, dict_engine_prefs.xml, models/ (modelo T5 descargado, dominio external Y file por el fallback de ModelDownloader.modelsDir()), y cache/logs/ (ya probablemente excluido por default de la plataforma, pero no se pudo verificar con certeza -- sin acceso a developer.android.com esta sesion -- asi que se excluyo explicitamente igual, defensa en profundidad en vez de asumir comportamiento implicito).",

@@ -20,7 +20,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.dark.keyboard.autocorrect.AutocorrectEngine
 import org.dark.keyboard.autocorrect.PersonalDictionary
 import org.dark.keyboard.autocorrect.WordDictionary
@@ -1073,16 +1075,39 @@ class DarkIME2 : InputMethodService() {
         // Clear handler callbacks
         mainHandler.removeCallbacks(clearSuggestionsRunnable)
         
-        // Cancel coroutines
+        // Cancel pending suggestion job — evita que arranque una nueva
+        // inferencia mientras nos estamos destruyendo.
         suggestionJob?.cancel()
-        imeScope.cancel()
-        
-        // Save and close suggestion engine
+
+        // Save and close suggestion engine.
+        //
+        // Seguridad/estabilidad: suggestionEngine.close() cierra el TFLite
+        // Interpreter nativo. Si eso corriera mientras una inferencia sigue
+        // en marcha en inferDispatcher, es undefined behavior nativo (puede
+        // crashear el proceso) — cancelar suggestionJob NO interrumpe una
+        // llamada nativa bloqueante (interp.run()) ya en curso, la
+        // cancelación de coroutines es cooperativa, no preemptiva.
+        // inferDispatcher es de un solo hilo (limitedParallelism(1)):
+        // encolar el close() ahí mismo con runBlocking garantiza que espera
+        // su turno DETRÁS de cualquier inferencia ya en marcha (FIFO de un
+        // solo hilo) antes de ejecutarse, sin necesitar un mutex explícito.
+        // runBlocking bloquea brevemente el hilo que llama a onDestroy
+        // (normalmente el main thread) — aceptable en un teardown de ciclo
+        // de vida; withTimeoutOrNull acota ese bloqueo por si algo se
+        // colgara (nunca debería pasar con este modelo, es una red de
+        // seguridad, no el mecanismo principal).
         if (::suggestionEngine.isInitialized) {
             (suggestionEngine as? DictSuggestionEngine)?.savePersistedData()
-            suggestionEngine.close()
+            runBlocking(inferDispatcher) {
+                withTimeoutOrNull(2_000L) {
+                    suggestionEngine.close()
+                }
+            }
         }
-        
+
+        // Cancel remaining coroutines (after the blocking close above).
+        imeScope.cancel()
+
         // Unregister preference listener
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         
