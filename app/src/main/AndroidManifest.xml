@@ -7,10 +7,21 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <!-- Para escribir en filesDir no necesita permiso extra en API 21+ -->
 
+    <!--
+        allowBackup is left at its default (true, minSdk=21) so the keyboard's
+        own settings (layout/theme/autocorrect prefs) survive a device restore,
+        but everything that is the user's own typed content or a large
+        re-downloadable binary is excluded via the two rule files below —
+        see backup_rules.xml (API 23-30 format) and data_extraction_rules.xml
+        (API 31+ format, also covers device-to-device transfer). Keep both
+        files in sync.
+    -->
     <application
         android:label="Dark Keyboard"
         android:hardwareAccelerated="true"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
 
         <activity
             android:name=".WelcomeActivity"

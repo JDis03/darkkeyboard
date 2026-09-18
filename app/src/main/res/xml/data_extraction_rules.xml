@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Auto Backup rules (API 31+ format — android:dataExtractionRules).
+    Covers both Cloud Backup (Google account backup) and Device-to-Device
+    Transfer (Android's copy-my-data / cable transfer flow) separately —
+    both must exclude typed content, since D2D transfer moves data to a
+    device the current backup checksum work has no way to re-verify.
+
+    See app/src/main/res/xml/backup_rules.xml for the legacy API 23-30
+    format that covers the same data. Keep both in sync.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="personal_dictionary.xml"/>
+        <exclude domain="sharedpref" path="dict_engine_prefs.xml"/>
+        <exclude domain="external" path="models/"/>
+        <exclude domain="file" path="models/"/>
+        <exclude domain="root" path="cache/logs/"/>
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="personal_dictionary.xml"/>
+        <exclude domain="sharedpref" path="dict_engine_prefs.xml"/>
+        <exclude domain="external" path="models/"/>
+        <exclude domain="file" path="models/"/>
+        <exclude domain="root" path="cache/logs/"/>
+    </device-transfer>
+</data-extraction-rules>

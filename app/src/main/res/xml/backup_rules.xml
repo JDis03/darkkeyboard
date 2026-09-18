@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Auto Backup rules (legacy format, API 23-30 — android:fullBackupContent).
+    See app/src/main/res/xml/data_extraction_rules.xml for the API 31+ format
+    (Cloud Backup + Device-to-Device Transfer).
+
+    We do NOT set android:allowBackup="false": the keyboard's own settings
+    (layout, theme, autocorrect aggressiveness — PreferenceManager default
+    SharedPreferences) are not sensitive and are worth restoring on a new
+    device. What we exclude here is everything that is either:
+      (a) the user's own typed content / vocabulary, or
+      (b) a large re-downloadable binary that shouldn't eat backup quota.
+
+    Keep in sync with data_extraction_rules.xml.
+-->
+<full-backup-content>
+    <!-- Personal dictionary: words the user explicitly added — their own vocabulary. -->
+    <exclude domain="sharedpref" path="personal_dictionary.xml"/>
+
+    <!-- dict_engine_prefs: serialized userFreqByLang + bigramsByLang — this IS the
+         user's typing history (word frequencies and word-pair sequences learned
+         from what they actually typed). -->
+    <exclude domain="sharedpref" path="dict_engine_prefs.xml"/>
+
+    <!-- Downloaded T5 model + SentencePiece vocab (~35MB, re-downloadable from
+         GitHub Releases on demand) — no reason to spend backup quota on it.
+         ModelDownloader.modelsDir() tries getExternalFilesDir() first, falling
+         back to filesDir() if external storage is unavailable — exclude both. -->
+    <exclude domain="external" path="models/"/>
+    <exclude domain="file" path="models/"/>
+
+    <!-- Debug logs (FileLoggingTree writes to cacheDir/logs) — cache is not
+         included in Auto Backup by default, but excluded explicitly here too
+         so the intent is auditable in code rather than relying on that
+         implicit platform behavior. -->
+    <exclude domain="root" path="cache/logs/"/>
+</full-backup-content>

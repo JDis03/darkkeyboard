@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "feat-security-backup-exclusion-rules",
+      "name": "Seguridad: excluir contenido tecleado del backup automatico de Android",
+      "description": "android:allowBackup no estaba declarado (default true), sin reglas de exclusion -- personal_dictionary (SharedPreferences con vocabulario agregado por el usuario) y dict_engine_prefs (SharedPreferences con userFreqByLang/bigramsByLang -- historial de tecleo serializado) se incluian sin restriccion en Auto Backup. En vez de allowBackup=false a secas (degradaria la UX de restaurar las preferencias de configuracion del teclado, que no son sensibles), se agregaron backup_rules.xml (formato legacy fullBackupContent, API 23-30) y data_extraction_rules.xml (formato nuevo, API 31+, cubre cloud-backup Y device-transfer por separado) excluyendo explicitamente: personal_dictionary.xml, dict_engine_prefs.xml, models/ (modelo T5 descargado, dominio external Y file por el fallback de ModelDownloader.modelsDir()), y cache/logs/ (ya probablemente excluido por default de la plataforma, pero no se pudo verificar con certeza -- sin acceso a developer.android.com esta sesion -- asi que se excluyo explicitamente igual, defensa en profundidad en vez de asumir comportamiento implicito).",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL 2026-09-17; 196/196 tests sin regresion (cambio solo de manifest/XML, sin logica Kotlin); manifest mergeado post-build verificado con grep -- ambos atributos fullBackupContent y dataExtractionRules presentes con los valores correctos"
+    },
+    {
       "id": "feat-security-verify-model-checksum",
       "name": "Seguridad: verificar checksum SHA256 del modelo T5 descargado",
       "description": "ModelDownloader.verifyChecksum() estaba completamente implementado (comparacion SHA256 contra EXPECTED_CHECKSUM, generado automaticamente por ml_pipeline/train_model.py en cada export del modelo) pero nunca se llamaba desde ningun lado -- el .tflite de 34MB descargado desde GitHub Releases se cargaba directo en el Interpreter de TFLite sin verificar integridad. Conectado en dos puntos independientes: (1) ModelDownloader.download()/verifyAndFinish() tras toda descarga, borra el archivo y reporta error via onError si no coincide; (2) TFLiteReRanker.initialize() justo antes de mapear el archivo al Interpreter nativo -- cubre tambien modelos que ya estaban en disco de antes de este fix. Limitacion conocida: spiece.model (vocab SentencePiece) no tiene checksum de referencia en el pipeline de entrenamiento, sigue sin verificarse (TODO de seguimiento agregado).",
