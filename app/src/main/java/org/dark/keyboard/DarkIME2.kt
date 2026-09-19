@@ -29,6 +29,7 @@ import org.dark.keyboard.autocorrect.WordDictionary
 import org.dark.keyboard.suggestions.DictSuggestionEngine
 import org.dark.keyboard.suggestions.FallbackSuggestionEngine
 import org.dark.keyboard.suggestions.SuggestionEngine
+import org.dark.keyboard.suggestions.SuggestionTarget
 import org.dark.keyboard.util.FileLoggingTree
 import org.dark.keyboard.util.finishAutocorrect
 import org.dark.keyboard.util.finishAutocorrectIfActive
@@ -48,7 +49,7 @@ class DarkIME2 : InputMethodService() {
     // Handler para limpiar sugerencias cuando el usuario deja de escribir
     private val mainHandler = Handler(Looper.getMainLooper())
     private val clearSuggestionsRunnable = Runnable {
-        suggestionBarView?.clearSuggestions()
+        clearSuggestions()
     }
     private val CLEAR_DELAY_MS    = 3000L  // 3s sin escribir → limpiar
     private val DEBOUNCE_MS       = 50L    // esperar 50ms antes de inferir (optimizado para responsiveness)
@@ -59,6 +60,15 @@ class DarkIME2 : InputMethodService() {
 
     // Job de inferencia activo — cancelar antes de lanzar uno nuevo
     private var suggestionJob: Job? = null
+
+    // Tipo de slot para el que se calcularon las sugerencias VISIBLES:
+    // true  = completado de la palabra en curso
+    // false = predicción de próxima palabra
+    // null  = no hay sugerencias en pantalla
+    // Se usa para descartar un tap sobre una sugerencia que quedó obsoleta
+    // (el texto cambió entre que se calculó y que el usuario la tocó).
+    // Ver SuggestionTarget.isStale.
+    private var suggestionsForCompletion: Boolean? = null
     private lateinit var prefs: SharedPreferences
 
     // Motor de sugerencias — TFLite si hay modelo, Fallback si no
@@ -201,7 +211,7 @@ class DarkIME2 : InputMethodService() {
         // Cancelar job de inferencia pendiente — el profile cambió, las sugerencias
         // de la app anterior ya no son válidas (race condition fix)
         suggestionJob?.cancel()
-        suggestionBarView?.clearSuggestions()
+        clearSuggestions()
 
         if (!isSymbolsMode) {
             reloadKeyboard()
@@ -322,6 +332,22 @@ class DarkIME2 : InputMethodService() {
                 val composing = autocorrect.getComposing()
                 val partial: String
 
+                // Guard de obsolescencia: las sugerencias se calculan async
+                // (debounce + inferencia), así que entre que el texto cambia y
+                // llega el resultado nuevo, la barra sigue mostrando el
+                // resultado del estado viejo. Aplicar un completado de palabra
+                // donde ahora corresponde una próxima palabra (o al revés)
+                // inserta el texto aparte de lo escrito. En ese caso se
+                // descarta el tap y se resincroniza la barra.
+                val textNow = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
+                val partialNow = if (composing.isNotEmpty()) composing
+                                 else SuggestionTarget.partialWordBefore(textNow)
+                if (SuggestionTarget.isStale(suggestionsForCompletion, partialNow)) {
+                    Timber.d("Sugerencia obsoleta descartada (slot cambió), resincronizando")
+                    updateSuggestions()
+                    return
+                }
+
                 if (composing.isNotEmpty()) {
                     // Reemplazar composing directamente — WebView-safe (no deleteSurroundingText)
                     ic.setComposingText(text, 1)
@@ -334,10 +360,13 @@ class DarkIME2 : InputMethodService() {
                     updateSuggestions()
                     return
                 } else {
-                    val before = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
-                    partial = if (!before.endsWith(" "))
-                        before.trimEnd().split(Regex("\\s+")).lastOrNull() ?: ""
-                    else ""
+                    // partialWordBefore trata CUALQUIER blanco como fin de
+                    // palabra (espacio, \n, \t). La versión previa preguntaba
+                    // solo por endsWith(" ") y después hacía trimEnd(), así que
+                    // con el cursor tras un salto de línea tomaba la palabra de
+                    // la línea anterior como "en curso" y deleteSurroundingText
+                    // se comía el \n más parte de esa palabra.
+                    partial = SuggestionTarget.partialWordBefore(textNow)
                     if (partial.isNotEmpty()) {
                         ic.deleteSurroundingText(partial.length, 0)
                     }
@@ -376,7 +405,7 @@ class DarkIME2 : InputMethodService() {
                     val label = DictSuggestionEngine.LANGUAGE_NAMES[next] ?: next.uppercase()
                     launch(Dispatchers.Main) {
                         suggestionBarView?.setLanguageLabel(label)
-                        suggestionBarView?.clearSuggestions()
+                        clearSuggestions()
                     }
                 }
             }
@@ -657,6 +686,12 @@ class DarkIME2 : InputMethodService() {
                 terminalBuffer.clear()
                 learnFromCurrentText()
                 sendModifiedKeyDownUp(KeyEvent.KEYCODE_ENTER, shift, ctrl, alt, fn)
+                // Tras un salto de línea no hay palabra en curso: las
+                // sugerencias de la línea anterior ya no aplican. Sin esto
+                // quedaban visibles (Enter no llamaba a updateSuggestions) y
+                // tocarlas operaba sobre el texto de la línea de arriba.
+                mainHandler.removeCallbacks(clearSuggestionsRunnable)
+                clearSuggestions()
             }
             in NAVIGATION_KEY_MAP -> {
                 // Navigation/cursor keys: finish composing, then dispatch the key event.
@@ -1017,6 +1052,18 @@ class DarkIME2 : InputMethodService() {
         updateSuggestions()
     }
 
+    /**
+     * Limpia la barra de sugerencias Y el estado asociado.
+     *
+     * Siempre usar esto en vez de suggestionBarView?.clearSuggestions() suelto:
+     * si se limpia la barra sin resetear suggestionsForCompletion, el guard de
+     * obsolescencia queda comparando contra un estado que ya no está en pantalla.
+     */
+    private fun clearSuggestions() {
+        suggestionsForCompletion = null
+        suggestionBarView?.clearSuggestions()
+    }
+
     private fun updateSuggestions() {
         if (!::suggestionEngine.isInitialized) return
         val ic = currentInputConnection ?: return
@@ -1025,7 +1072,7 @@ class DarkIME2 : InputMethodService() {
         // Cancela cualquier job en vuelo para evitar race condition.
         if (!profile.useSuggestions) {
             suggestionJob?.cancel()
-            suggestionBarView?.clearSuggestions()
+            clearSuggestions()
             return
         }
 
@@ -1040,9 +1087,15 @@ class DarkIME2 : InputMethodService() {
         val trimmed = text.trim()
         if (trimmed.length < MIN_TEXT_LENGTH) {
             mainHandler.removeCallbacks(clearSuggestionsRunnable)
-            suggestionBarView?.clearSuggestions()
+            clearSuggestions()
             return
         }
+
+        // Tipo de slot para el que se van a calcular ESTAS sugerencias.
+        // Se captura ANTES de lanzar el job async: cuando el resultado llegue,
+        // el texto puede haber cambiado, y necesitamos saber a qué estado
+        // correspondían para poder detectar que quedaron obsoletas.
+        val forCompletion = SuggestionTarget.partialWordBefore(text).isNotEmpty()
 
         // Resetear timer de auto-limpieza
         mainHandler.removeCallbacks(clearSuggestionsRunnable)
@@ -1061,8 +1114,20 @@ class DarkIME2 : InputMethodService() {
             }
             if (!isActive || !profile.useSuggestions) return@launch
 
+            // La barra se sincroniza SIEMPRE con el resultado, incluso vacío.
+            //
+            // Antes solo se actualizaba si results.isNotEmpty(), así que con 0
+            // resultados quedaban en pantalla las sugerencias del estado
+            // ANTERIOR. Eso es lo que producía el bug reportado: al apretar
+            // espacio, la predicción de próxima palabra suele venir vacía
+            // (los bigramas arrancan vacíos para un usuario nuevo), la barra
+            // seguía mostrando el completado de la palabra ya terminada, y
+            // tocarlo lo insertaba aparte de lo escrito ("hol" → "hol hola").
             if (results.isNotEmpty()) {
+                suggestionsForCompletion = forCompletion
                 suggestionBarView?.setSuggestions(results)
+            } else {
+                clearSuggestions()
             }
         }
     }
