@@ -724,14 +724,15 @@ class DarkIME2 : InputMethodService() {
                         terminalBuffer.clear()
                     } else if (ctrl || alt) {
                         ic.finishAutocorrect(autocorrect)
-                        val keycode = when (code.toChar().lowercaseChar()) {
-                            in 'a'..'z' -> KeyEvent.KEYCODE_A + (code.toChar().lowercaseChar() - 'a')
-                            ' ' -> KeyEvent.KEYCODE_SPACE
-                            else -> {
-                                var char = code.toChar().toString()
-                                if (shift && code in 'a'.code..'z'.code) char = char.uppercase()
-                                ic.commitText(char, 1); return
-                            }
+                        val keycode = ModifiedKeyCodeMapper.fromAscii(code)
+                        if (keycode == null) {
+                            // Todavía no existe un keycode seguro para este
+                            // símbolo; mantener el comportamiento previo en
+                            // vez de inventar un atajo equivocado.
+                            var char = code.toChar().toString()
+                            if (shift && code in 'a'.code..'z'.code) char = char.uppercase()
+                            ic.commitText(char, 1)
+                            return
                         }
                         sendModifiedKeyDownUp(keycode, shift, ctrl, alt, fn)
                     } else {
