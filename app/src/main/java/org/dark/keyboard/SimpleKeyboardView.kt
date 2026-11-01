@@ -86,22 +86,22 @@ class SimpleKeyboardView @JvmOverloads constructor(
         strokeWidth = 1f
     }
 
-    private var pressedKey: Key? = null
-    private var repeatHandler = Handler(Looper.getMainLooper())
-    private var repeatRunnable: Runnable? = null
+    private class KeyTouch(val pointerId: Int, var key: Key?, val downTime: Long) {
+        var committed = false
+        var repeatRunnable: Runnable? = null
+        var longPressRunnable: Runnable? = null
+    }
+
+    // Insertion order is contact order; pointer indices may change between events.
+    private val touches = linkedMapOf<Int, KeyTouch>()
+    private val repeatHandler = Handler(Looper.getMainLooper())
     private var popupPreview: PopupPreview? = null
-    private var longPressHandler = Handler(Looper.getMainLooper())
-    private var longPressRunnable: Runnable? = null
-    private var isPopupShowing = false
+    private val longPressHandler = Handler(Looper.getMainLooper())
+    private var popupPointerId: Int? = null
     private var selectedPopupChar: Char? = null
     
     // ── Touch noise threshold (HeliBoard pattern) ───────────────────────
-    private var touchDownTime = 0L
-    private var touchDownX = 0f
-    private var touchDownY = 0f
-    private var touchMoved = false       // true si el dedo se movió más que el slop
     private val touchNoiseTimeMs = 0L    // DESACTIVADO - tus taps naturales son 2-7ms, cualquier threshold los bloquea
-    private val touchSlopPx = 8f          // ignorar movimientos < 8px (jitter del panel)
     private var audioManager: AudioManager? = null
     private var prefs: SharedPreferences? = null
 
@@ -168,9 +168,15 @@ class SimpleKeyboardView @JvmOverloads constructor(
     }
 
     fun setKeyboard(kb: SimpleKeyboard) {
+        cancelAllTouches()
         keyboard = kb
         requestLayout()
         invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelAllTouches()
+        super.onDetachedFromWindow()
     }
 
     fun isShiftActive() = modifierState.isShiftActive()
@@ -201,7 +207,7 @@ class SimpleKeyboardView @JvmOverloads constructor(
             val hgap = row.horizontalGap
 
             row.keys.forEach { key ->
-                val isPressed = key == pressedKey
+                val isPressed = touches.values.any { !it.committed && it.key == key }
                 drawKey(canvas, key, isPressed, fontSize, labelFontSize, rowHeight, vgap, hgap)
             }
         }
@@ -447,104 +453,111 @@ class SimpleKeyboardView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        // ── Multi-touch filter: solo procesar el primer pointer ─────────
-        val pointerIndex = event.actionIndex
-        if (pointerIndex > 0 && event.actionMasked != MotionEvent.ACTION_POINTER_UP) {
-            return true  // ignorar dedos adicionales
-        }
-        
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                touchDownTime = System.currentTimeMillis()
-                touchDownX = event.x
-                touchDownY = event.y
-                touchMoved = false
-                
-                val key = findKey(event.x.toInt(), event.y.toInt())
-                pressedKey = key
-                
-                // Special logging for Tab key to debug
-                if (key?.code == Key.CODE_TAB) {
-                    Timber.e("🔵 TAB PRESSED at (${event.x.toInt()}, ${event.y.toInt()})")
-                }
-                
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) cancelAllTouches()
+                val index = event.actionIndex
+                val key = findKey(event.getX(index).toInt(), event.getY(index).toInt())
+                val touch = KeyTouch(event.getPointerId(index), key, event.eventTime)
+                touches[touch.pointerId] = touch
                 if (key != null) {
                     if (key.isRepeatable) {
-                        scheduleRepeat(key)
+                        scheduleRepeat(touch, key)
                     } else if (isPopupKey(key)) {
-                        scheduleLongPress(key)
+                        scheduleLongPress(touch, key)
                     }
                 }
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                // Detectar si el dedo se movió significativamente
-                val dx = event.x - touchDownX
-                val dy = event.y - touchDownY
-                if (dx * dx + dy * dy > touchSlopPx * touchSlopPx) {
-                    touchMoved = true
-                }
-                
-                // If popup is showing, track finger movement across options
-                if (isPopupShowing) {
-                    selectedPopupChar = popupPreview?.handleMove(event.rawX, event.rawY)
-                    return true
-                }
-                
-                val key = findKey(event.x.toInt(), event.y.toInt())
-                if (key != pressedKey) {
-                    cancelRepeat()
-                    cancelLongPressInternal()
-                    pressedKey = key
-                    invalidate()
+                for (index in 0 until event.pointerCount) {
+                    val touch = touches[event.getPointerId(index)] ?: continue
+                    if (touch.committed) continue
+                    if (popupPointerId == touch.pointerId) {
+                        // getRawX(index) needs API 29; use the shared screen offset on API 21+.
+                        selectedPopupChar = popupPreview?.handleMove(
+                            event.rawX - event.x + event.getX(index),
+                            event.rawY - event.y + event.getY(index)
+                        )
+                        continue
+                    }
+                    val key = findKey(event.getX(index).toInt(), event.getY(index).toInt())
+                    if (key != touch.key) {
+                        cancelTouchCallbacks(touch)
+                        touch.key = key
+                        invalidate()
+                    }
                 }
                 return true
             }
-            MotionEvent.ACTION_UP -> {
-                cancelRepeat()
-                cancelLongPressInternal()
-                
-                // ── Touch noise filter ─────────────────────────────────
-                val touchDuration = System.currentTimeMillis() - touchDownTime
-                val isNoise = touchDuration < touchNoiseTimeMs
-                
-                // If popup was showing, insert the selected character
-                if (isPopupShowing) {
-                    selectedPopupChar?.let { char ->
-                        onKeyListener?.onText(char.toString())
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val pointerId = event.getPointerId(event.actionIndex)
+                val touch = touches[pointerId]
+                if (touch != null && event.flags and MotionEvent.FLAG_CANCELED != 0) {
+                    // API 33+ palm rejection can cancel just one pointer, not the gesture.
+                    cancelTouchCallbacks(touch)
+                    if (popupPointerId == pointerId) dismissPopup()
+                } else if (touch != null && !touch.committed) {
+                    // Rollover: a newer thumb may lift first. Commit older ordinary keys
+                    // now, but keep their contacts consumed until their physical UP.
+                    // An active repeat or popup remains owned by its original finger.
+                    val olderTouches = touches.values.takeWhile { it !== touch }
+                    for (older in olderTouches) {
+                        if (older.key?.isRepeatable != true && popupPointerId != older.pointerId) {
+                            finishTouch(older, event.eventTime)
+                        }
                     }
-                    popupPreview?.dismiss()
-                    isPopupShowing = false
-                    selectedPopupChar = null
-                 } else if (!isNoise) {
-                    // Normal key press (noise filter passed)
-                    Timber.d("ACTION_UP: duration=${touchDuration}ms, key=${pressedKey?.label ?: pressedKey?.code}")
-                    pressedKey?.let { key ->
-                        handleKeyPress(key)
-                    } ?: run {
-                        Timber.w("ACTION_UP: pressedKey is NULL (touch at ${event.x.toInt()}, ${event.y.toInt()})")
-                    }
-                } else {
-                    Timber.w("⚠️ NOISE FILTER: Touch TOO FAST (${touchDuration}ms < ${touchNoiseTimeMs}ms) - key IGNORED: ${pressedKey?.label ?: pressedKey?.code}")
+                    finishTouch(touch, event.eventTime)
                 }
-                
-                pressedKey = null
+                touches.remove(pointerId)
+                if (event.actionMasked == MotionEvent.ACTION_UP) cancelAllTouches()
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                cancelRepeat()
-                cancelLongPressInternal()
-                popupPreview?.dismiss()
-                isPopupShowing = false
-                selectedPopupChar = null
-                pressedKey = null
+                cancelAllTouches()
                 invalidate()
                 return true
             }
         }
         return false
+    }
+
+    private fun isActiveTouch(touch: KeyTouch) =
+        touches[touch.pointerId] === touch && !touch.committed
+
+    private fun finishTouch(touch: KeyTouch, eventTime: Long) {
+        // A listener can replace the layout synchronously and cancel all contacts.
+        if (!isActiveTouch(touch)) return
+        touch.committed = true
+        cancelTouchCallbacks(touch)
+        if (popupPointerId == touch.pointerId) {
+            val selected = selectedPopupChar
+            dismissPopup()
+            selected?.let { onKeyListener?.onText(it.toString()) }
+        } else if (eventTime - touch.downTime >= touchNoiseTimeMs) {
+            touch.key?.let { handleKeyPress(it) }
+        }
+    }
+
+    private fun cancelTouchCallbacks(touch: KeyTouch) {
+        touch.repeatRunnable?.let { repeatHandler.removeCallbacks(it) }
+        touch.repeatRunnable = null
+        touch.longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+        touch.longPressRunnable = null
+    }
+
+    private fun dismissPopup() {
+        popupPreview?.dismiss()
+        popupPointerId = null
+        selectedPopupChar = null
+    }
+
+    private fun cancelAllTouches() {
+        touches.values.forEach { cancelTouchCallbacks(it) }
+        touches.clear()
+        dismissPopup()
     }
 
     private fun findKey(x: Int, y: Int): Key? {
@@ -629,22 +642,16 @@ class SimpleKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun scheduleRepeat(key: Key) {
-        cancelRepeat()
-        repeatRunnable = object : Runnable {
+    private fun scheduleRepeat(touch: KeyTouch, key: Key) {
+        val runnable = object : Runnable {
             override fun run() {
+                if (!isActiveTouch(touch)) return
                 handleKeyPress(key)
-                repeatHandler.postDelayed(this, 50L)
+                if (isActiveTouch(touch)) repeatHandler.postDelayed(this, 50L)
             }
         }
-        repeatHandler.postDelayed(repeatRunnable!!, 400L)
-    }
-
-    private fun cancelRepeat() {
-        repeatRunnable?.let {
-            repeatHandler.removeCallbacks(it)
-            repeatRunnable = null
-        }
+        touch.repeatRunnable = runnable
+        repeatHandler.postDelayed(runnable, 400L)
     }
     
     private fun isPopupKey(key: Key?): Boolean {
@@ -656,26 +663,21 @@ class SimpleKeyboardView @JvmOverloads constructor(
                 || (label.length == 1 && label[0].isDigit())
     }
     
-    private fun scheduleLongPress(key: Key) {
-        cancelLongPressInternal()
+    private fun scheduleLongPress(touch: KeyTouch, key: Key) {
         if (popupPreview == null) {
             popupPreview = PopupPreview(context)
         }
         
-        longPressRunnable = Runnable {
-            popupPreview?.showPunctuationPopup(this, key) { char ->
-                // This callback won't be used anymore, we handle selection on ACTION_UP
+        val runnable = Runnable {
+            if (isActiveTouch(touch) && popupPointerId == null) {
+                popupPreview?.showPunctuationPopup(this, key) { /* Selected on the owner's UP. */ }
+                if (popupPreview?.isShowing() == true) {
+                    popupPointerId = touch.pointerId
+                    selectedPopupChar = popupPreview?.getFirstOption()
+                }
             }
-            isPopupShowing = true
-            selectedPopupChar = popupPreview?.getFirstOption()
         }
-        longPressHandler.postDelayed(longPressRunnable!!, 300L)  // Reduced to 300ms for faster response
-    }
-    
-    private fun cancelLongPressInternal() {
-        longPressRunnable?.let {
-            longPressHandler.removeCallbacks(it)
-            longPressRunnable = null
-        }
+        touch.longPressRunnable = runnable
+        longPressHandler.postDelayed(runnable, 300L)
     }
 }

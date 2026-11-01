@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "fix-two-thumb-rollover",
+      "name": "Fluidez: conservar pulsaciones solapadas al escribir con dos pulgares",
+      "description": "Sustituir el estado táctil único de SimpleKeyboardView por seguimiento de cada pointerId. Procesar POINTER_DOWN/UP y movimientos con índices variables, emitir cada pulsación una sola vez y conservar el orden de contacto de las teclas normales aunque los dedos se levanten en orden inverso. Mantener repetición y popup ligados a su dedo; cancelar contactos y callbacks al cancelar el gesto, cambiar de layout o desmontar la vista. Alcance exclusivo: entrada multitáctil, sin cambios a logging, autocorrección, IA ni toolchain.",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL: 259/259 pruebas por variante debug y release (215 existentes + 44 nuevas ejecuciones: 22 escenarios Robolectric en API 21 y 33). Primera reproducción antes del cambio: 12 de los 14 casos iniciales fallaban. Cobertura: ambos órdenes de liberación, IDs no consecutivos/reutilizados, índices reordenados, tres contactos, misma tecla, modificadores, repeat y popup por propietario, cancelación global/individual FLAG_CANCELED, cambio de layout/desmontaje y setKeyboard reentrante desde callback normal/repeat. Revisión independiente sin bloqueantes. :app:assembleDebug BUILD SUCCESSFUL; git diff --check limpio. Pendiente prueba física de fluidez en Xiaomi; no se afirman mediciones de latencia ni se cambió logging/ML."
+    },
+    {
       "id": "fix-ctrl-digit-shortcuts",
       "name": "Fix: Ctrl+1 y otros Ctrl+dígitos ya no escriben el dígito literal",
       "description": "Reportado por el usuario: Ctrl+1 solo escribía '1'. Causa confirmada en DarkIME2: la rama para Ctrl/Alt solo convertía letras (a-z) y espacio a KeyEvent; para cualquier otro ASCII, incluido un dígito, ejecutaba ic.commitText(char, 1). commitText inserta texto literal y descarta los modificadores, por eso Ctrl+1 se degradaba a '1'. Fix: se extrajo ModifiedKeyCodeMapper.fromAscii, que mapea letras, espacio y ahora 0-9 a KEYCODE_A..Z, KEYCODE_SPACE y KEYCODE_0..9. DarkIME2 pasa ese keycode a sendModifiedKeyDownUp(), que ya emite Ctrl down/up y META_CTRL_ON/META_CTRL_LEFT_ON, así que el editor recibe el atajo Ctrl+1 real. Puntuación no mapeada conserva el fallback previo de commitText; no se inventaron atajos fuera de alcance.",
