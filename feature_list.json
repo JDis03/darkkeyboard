@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "fix-private-input-learning",
+      "name": "Privacidad: impedir aprendizaje de campos sensibles y sesiones no personalizables",
+      "description": "TODO 1169. Política por sesión de editor, bloqueada por defecto y revocable al cambiar/finalizar el campo. No leer contexto para aprender cuando el campo es sensible o pide IME_FLAG_NO_PERSONALIZED_LEARNING. Exigir el permiso de sesión en las APIs de aprendizaje de todos los motores, incluidas aceptaciones de sugerencias y trabajos de Enter pendientes. Preservar aprendizaje normal y el historial previo. Sin cambios a logging, edición, multitoque ni toolchain.",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL: 318/318 pruebas en debug y release (259 existentes + 59 comprobaciones nuevas). Política/controlador probados en API 21 y 33; motores Dict/Fallback/Spanish con permisos denegados y revocados, control positivo de aprendizaje, serialización y recarga sin contenido privado. IC mock comprueba cero lecturas para aprendizaje en campos privados y snapshot inmutable usado desde worker. Reentrancias durante edición/lectura y cambios normal→normal no permiten tomar prestado el permiso nuevo; el handle de origen se captura antes del IC y se reutiliza por editor, sin asignación por pulsación. Comparación exacta de frecuencias/bigramas existentes tras intentos bloqueados. Revisión independiente final sin bloqueantes. :app:assembleDebug BUILD SUCCESSFUL; git diff --check limpio. No se borra historial previo ni se modifican logging, edición o multitoque; APK no instalado en teléfono en esta entrega."
+    },
+    {
       "id": "fix-two-thumb-rollover",
       "name": "Fluidez: conservar pulsaciones solapadas al escribir con dos pulgares",
       "description": "Sustituir el estado táctil único de SimpleKeyboardView por seguimiento de cada pointerId. Procesar POINTER_DOWN/UP y movimientos con índices variables, emitir cada pulsación una sola vez y conservar el orden de contacto de las teclas normales aunque los dedos se levanten en orden inverso. Mantener repetición y popup ligados a su dedo; cancelar contactos y callbacks al cancelar el gesto, cambiar de layout o desmontar la vista. Alcance exclusivo: entrada multitáctil, sin cambios a logging, autocorrección, IA ni toolchain.",

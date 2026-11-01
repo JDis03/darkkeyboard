@@ -93,8 +93,8 @@ class FallbackSuggestionEngine : SuggestionEngine {
             .map { it.key }
     }
 
-    override fun onSuggestionAccepted(suggestion: String, context: String) {
-        learnFromText("$context $suggestion")
+    override fun onSuggestionAccepted(suggestion: String, context: String, session: LearningSession) {
+        learnFromText("$context $suggestion", session)
     }
 
     override fun getAutoCorrectionCandidate(typedWord: String, textBefore: String): AutoCorrectionCandidate {
@@ -106,21 +106,23 @@ class FallbackSuggestionEngine : SuggestionEngine {
      * Aprende de texto escrito por el usuario.
      * Llamar con el texto antes del cursor al hacer commit.
      */
-    fun learnFromText(text: String) {
-        val words = text.lowercase()
-            .split(Regex("[\\s.,!?;:]+"))
-            .filter { it.length >= 2 && it.all { c -> c.isLetter() } }
+    override fun learnFromText(text: String, session: LearningSession) {
+        session.ifAllowed {
+            val words = text.lowercase()
+                .split(Regex("[\\s.,!?;:]+"))
+                .filter { it.length >= 2 && it.all { c -> c.isLetter() } }
 
-        words.forEach { word ->
-            wordFrequency[word] = (wordFrequency[word] ?: 0) + 1
-        }
+            words.forEach { word ->
+                wordFrequency[word] = (wordFrequency[word] ?: 0) + 1
+            }
 
-        // Aprender bigrams
-        for (i in 0 until words.size - 1) {
-            val prev = words[i]
-            val next = words[i + 1]
-            val bigramMap = bigrams.getOrPut(prev) { mutableMapOf() }
-            bigramMap[next] = (bigramMap[next] ?: 0) + 1
+            // Aprender bigrams
+            for (i in 0 until words.size - 1) {
+                val prev = words[i]
+                val next = words[i + 1]
+                val bigramMap = bigrams.getOrPut(prev) { mutableMapOf() }
+                bigramMap[next] = (bigramMap[next] ?: 0) + 1
+            }
         }
     }
 

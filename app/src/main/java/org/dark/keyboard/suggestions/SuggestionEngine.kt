@@ -35,8 +35,12 @@ interface SuggestionEngine {
     /**
      * Notifica al motor que el usuario aceptó una sugerencia.
      * Usado para aprendizaje on-device (Nivel 3+).
+     * La sesión original es obligatoria y debe autorizar cualquier mutación.
      */
-    fun onSuggestionAccepted(suggestion: String, context: String) {}
+    fun onSuggestionAccepted(suggestion: String, context: String, session: LearningSession) {}
+
+    /** Aprende únicamente si la sesión de origen sigue autorizada; nunca asumir permiso global. */
+    fun learnFromText(text: String, session: LearningSession) {}
 
     /**
      * Inicializa el motor (carga modelo, diccionario, etc).

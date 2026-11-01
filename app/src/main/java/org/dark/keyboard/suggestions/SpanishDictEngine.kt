@@ -95,25 +95,31 @@ class SpanishDictEngine(private val context: Context) : SuggestionEngine {
             .take(maxResults)
     }
 
-    override fun onSuggestionAccepted(suggestion: String, context: String) {
-        val words = context.lowercase()
-            .split(Regex("[\\s.,!?;:]+"))
-            .filter { it.length >= 2 && it.all { c -> c in 'a'..'z' || c in "áéíóúüñ" } }
+    override fun onSuggestionAccepted(suggestion: String, context: String, session: LearningSession) {
+        learnFromText(context, session)
+    }
 
-        // Actualizar bigrams
-        for (i in 0 until words.size - 1) {
-            val prev = words[i]
-            val next = words[i + 1]
-            bigrams.getOrPut(prev) {
-                object : LinkedHashMap<String, Int>(64, 0.75f, true) {
-                    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>) = size > 50
-                }
-            }.also { it[next] = (it[next] ?: 0) + 1 }
-        }
+    override fun learnFromText(text: String, session: LearningSession) {
+        session.ifAllowed {
+            val words = text.lowercase()
+                .split(Regex("[\\s.,!?;:]+"))
+                .filter { it.length >= 2 && it.all { c -> c in 'a'..'z' || c in "áéíóúüñ" } }
 
-        // Actualizar userFreq
-        words.forEach { word ->
-            userFreq[word] = (userFreq[word] ?: 0) + 1
+            // Actualizar bigrams
+            for (i in 0 until words.size - 1) {
+                val prev = words[i]
+                val next = words[i + 1]
+                bigrams.getOrPut(prev) {
+                    object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+                        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>) = size > 50
+                    }
+                }.also { it[next] = (it[next] ?: 0) + 1 }
+            }
+
+            // Actualizar userFreq
+            words.forEach { word ->
+                userFreq[word] = (userFreq[word] ?: 0) + 1
+            }
         }
     }
 

@@ -2,7 +2,6 @@ package org.dark.keyboard.suggestions
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.view.inputmethod.EditorInfo
 import org.dark.keyboard.autocorrect.AutocorrectGuards
 import org.dark.keyboard.autocorrect.PersonalDictionary
 import timber.log.Timber
@@ -206,48 +205,50 @@ class DictSuggestionEngine(
 
     // ---- Aprendizaje ----
 
-    override fun onSuggestionAccepted(suggestion: String, context: String) {
-        learnFromText("$context $suggestion")
+    override fun onSuggestionAccepted(suggestion: String, context: String, session: LearningSession) {
+        learnFromText("$context $suggestion", session)
     }
 
     /**
      * Aprende de cualquier texto escrito por el usuario.
      * Llamar al completar una frase (Enter, sugerencia aceptada).
      */
-    fun learnFromText(text: String) {
-        val words = text.lowercase()
-            .split(Regex("[\\s.,!?;:\"']+"))
-            .filter { it.length >= 2 && it.all { c -> c.isLetter() } }
+    override fun learnFromText(text: String, session: LearningSession) {
+        session.ifAllowed {
+            val words = text.lowercase()
+                .split(Regex("[\\s.,!?;:\"']+"))
+                .filter { it.length >= 2 && it.all { c -> c.isLetter() } }
 
-        val uf = userFreq()
-        val bg = bigrams()
+            val uf = userFreq()
+            val bg = bigrams()
 
-        words.forEach { word ->
-            uf[word] = (uf[word] ?: 0f) + 1f
-        }
-
-        for (i in 0 until words.size - 1) {
-            val prev = words[i]
-            val next = words[i + 1]
-            val bigramMap = bg.getOrPut(prev) { mutableMapOf() }
-            bigramMap[next] = (bigramMap[next] ?: 0f) + 1f
-            // Limitar bigrams por key
-            if (bigramMap.size > MAX_BIGRAM_VALS) {
-                val minKey = bigramMap.minByOrNull { it.value }?.key
-                if (minKey != null) bigramMap.remove(minKey)
+            words.forEach { word ->
+                uf[word] = (uf[word] ?: 0f) + 1f
             }
-        }
 
-        // Limitar user freq size
-        if (uf.size > MAX_USER_WORDS) {
-            val minKey = uf.minByOrNull { it.value }?.key
-            if (minKey != null) uf.remove(minKey)
-        }
+            for (i in 0 until words.size - 1) {
+                val prev = words[i]
+                val next = words[i + 1]
+                val bigramMap = bg.getOrPut(prev) { mutableMapOf() }
+                bigramMap[next] = (bigramMap[next] ?: 0f) + 1f
+                // Limitar bigrams por key
+                if (bigramMap.size > MAX_BIGRAM_VALS) {
+                    val minKey = bigramMap.minByOrNull { it.value }?.key
+                    if (minKey != null) bigramMap.remove(minKey)
+                }
+            }
 
-        // Limitar bigram keys size
-        if (bg.size > MAX_BIGRAM_KEYS) {
-            val minKey = bg.minByOrNull { it.value.values.sum() }?.key
-            if (minKey != null) bg.remove(minKey)
+            // Limitar user freq size
+            if (uf.size > MAX_USER_WORDS) {
+                val minKey = uf.minByOrNull { it.value }?.key
+                if (minKey != null) uf.remove(minKey)
+            }
+
+            // Limitar bigram keys size
+            if (bg.size > MAX_BIGRAM_KEYS) {
+                val minKey = bg.minByOrNull { it.value.values.sum() }?.key
+                if (minKey != null) bg.remove(minKey)
+            }
         }
     }
 

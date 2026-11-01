@@ -28,6 +28,7 @@ import org.dark.keyboard.autocorrect.PersonalDictionary
 import org.dark.keyboard.autocorrect.WordDictionary
 import org.dark.keyboard.suggestions.DictSuggestionEngine
 import org.dark.keyboard.suggestions.FallbackSuggestionEngine
+import org.dark.keyboard.suggestions.InputLearningController
 import org.dark.keyboard.suggestions.SuggestionEngine
 import org.dark.keyboard.suggestions.SuggestionTarget
 import org.dark.keyboard.util.FileLoggingTree
@@ -74,6 +75,7 @@ class DarkIME2 : InputMethodService() {
     // Motor de sugerencias — TFLite si hay modelo, Fallback si no
     private lateinit var suggestionEngine: SuggestionEngine
     private val fallbackEngine = FallbackSuggestionEngine()
+    private val inputLearning = InputLearningController()
     private val imeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // Motor de autocorrección nivel 3
@@ -180,6 +182,7 @@ class DarkIME2 : InputMethodService() {
     
      override fun onStartInput(attribute: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        inputLearning.startInput(attribute)
 
         // Clasificar el campo actual y ajustar comportamiento
         profile = AppInputProfile.classify(attribute)
@@ -304,6 +307,7 @@ class DarkIME2 : InputMethodService() {
 
         suggestionBarView?.listener = object : SuggestionBarView.Listener {
             override fun onSuggestionClick(text: String) {
+                val learningAction = inputLearning.beginAction()
                 val ic = currentInputConnection ?: return
 
                 // ── Terminal SSH: getTextBeforeCursor="" y composing="" ──────
@@ -320,9 +324,7 @@ class DarkIME2 : InputMethodService() {
                     ic.commitText(text, 1)  // sin espacio — en terminal el espacio lo pone el usuario
                     
                     // Alimentar learning engine — en terminal no hay contexto previo (getTextBeforeCursor = "")
-                    if (::suggestionEngine.isInitialized) {
-                        suggestionEngine.onSuggestionAccepted(text, "")
-                    }
+                    learnAcceptedSuggestion(learningAction, text) { "" }
                     
                     updateSuggestions()
                     return
@@ -353,9 +355,8 @@ class DarkIME2 : InputMethodService() {
                     ic.setComposingText(text, 1)
                     ic.finishAutocorrectIfActive(autocorrect)
                     ic.commitText(" ", 1)
-                    if (::suggestionEngine.isInitialized) {
-                        val before = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
-                        suggestionEngine.onSuggestionAccepted(text, before)
+                    learnAcceptedSuggestion(learningAction, text) {
+                        ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
                     }
                     updateSuggestions()
                     return
@@ -380,9 +381,8 @@ class DarkIME2 : InputMethodService() {
                 ic.commitText("$toInsert ", 1)
 
                 // Aprender del usuario
-                if (::suggestionEngine.isInitialized) {
-                    val before = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
-                    suggestionEngine.onSuggestionAccepted(toInsert, before)
+                learnAcceptedSuggestion(learningAction, toInsert) {
+                    ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
                 }
 
                 updateSuggestions()
@@ -458,6 +458,7 @@ class DarkIME2 : InputMethodService() {
     }
     
     private fun handleKey(code: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, fn: Boolean) {
+        val learningAction = inputLearning.beginAction()
         val ic = currentInputConnection ?: return
 
         var metaState = 0
@@ -656,8 +657,9 @@ class DarkIME2 : InputMethodService() {
                         lastCorrectedWord = candidate.suggestion
                         lastActionWasAutocorrect = true
 
-                        val cleanContext = textBefore.trimEnd().removeSuffix(composing).trimEnd()
-                        suggestionEngine.onSuggestionAccepted(candidate.suggestion, cleanContext)
+                        learnAcceptedSuggestion(learningAction, candidate.suggestion) {
+                            textBefore.trimEnd().removeSuffix(composing).trimEnd()
+                        }
 
                         Timber.i("Autocorrect: (${composing.length} chars) → (${candidate.suggestion.length} chars) (confidence=${candidate.confidence})")
                         updateSuggestions()
@@ -684,7 +686,7 @@ class DarkIME2 : InputMethodService() {
                 lastActionWasAutocorrect = false
                 ic.finishAutocorrect(autocorrect)
                 terminalBuffer.clear()
-                learnFromCurrentText()
+                learnFromCurrentText(learningAction)
                 sendModifiedKeyDownUp(KeyEvent.KEYCODE_ENTER, shift, ctrl, alt, fn)
                 // Tras un salto de línea no hay palabra en curso: las
                 // sugerencias de la línea anterior ya no aplican. Sin esto
@@ -983,15 +985,28 @@ class DarkIME2 : InputMethodService() {
         }
     }
 
-    private fun learnFromCurrentText() {
-        val text = currentInputConnection?.getTextBeforeCursor(200, 0)?.toString() ?: return
-        val engine = suggestionEngine as? DictSuggestionEngine ?: return
+    private fun learnAcceptedSuggestion(
+        action: InputLearningController.Action,
+        suggestion: String,
+        readContext: () -> String
+    ) {
+        if (!::suggestionEngine.isInitialized) return
+        action.onSuggestionAccepted(suggestionEngine, suggestion, readContext)
+    }
+
+    private fun learnFromCurrentText(action: InputLearningController.Action) {
+        if (!::suggestionEngine.isInitialized) return
+        val engine = suggestionEngine
+        val request = action.captureText {
+            currentInputConnection?.getTextBeforeCursor(200, 0)?.toString()
+        } ?: return
         imeScope.launch(Dispatchers.IO) {
-            engine.learnFromText(text)
+            request.learn(engine)
         }
     }
 
     override fun onFinishInput() {
+        inputLearning.finishInput()
         currentInputConnection?.finishComposingText()
         autocorrect.reset()
         super.onFinishInput()
@@ -1134,6 +1149,7 @@ class DarkIME2 : InputMethodService() {
     }
 
     override fun onDestroy() {
+        inputLearning.finishInput()
         // Clear listeners to prevent memory leaks
         suggestionBarView?.listener = null
         keyboardView?.onKeyListener = null
