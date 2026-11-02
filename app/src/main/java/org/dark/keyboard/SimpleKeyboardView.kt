@@ -564,19 +564,15 @@ class SimpleKeyboardView @JvmOverloads constructor(
         val candidates = keyboard?.allKeys?.filter { it.contains(x, y) } ?: return null
         
         if (candidates.isEmpty()) {
-            Timber.d("findKey($x, $y): NO candidates found")
             return null
         }
         
         if (candidates.size == 1) {
             val key = candidates[0]
-            Timber.d("findKey($x, $y): Found '${key.label ?: key.code}' at [${key.x},${key.y}] size ${key.width}x${key.height}")
             return key
         }
         
         // Multiple candidates (overlapping hit zones): return closest to center
-        val candidateList = candidates.joinToString(", ") { "'${it.label ?: it.code}'" }
-        Timber.w("findKey($x, $y): ${candidates.size} OVERLAPPING keys: $candidateList")
         
         val selected = candidates.minByOrNull { key ->
             val cx = key.x + key.width / 2
@@ -585,7 +581,6 @@ class SimpleKeyboardView @JvmOverloads constructor(
             val dy = y - cy
             dx * dx + dy * dy
         }
-        Timber.d("  -> Selected '${selected?.label ?: selected?.code}' (closest to center)")
         return selected
     }
 
@@ -596,11 +591,6 @@ class SimpleKeyboardView @JvmOverloads constructor(
         val a = modifierState.isAltActive()
         val f = modifierState.isFnActive()
         
-        if (key.code == Key.CODE_TAB) {
-            Timber.e("🟢 TAB HANDLED - sending to listener")
-        }
-        
-        Timber.d("handleKeyPress: code=${key.code}, label=${key.label}")
         when (key.code) {
             Key.CODE_SHIFT -> { modifierState.toggleShift(); invalidate() }
             Key.CODE_DELETE -> { onKeyListener?.onKey(Key.CODE_DELETE, s, c, a, f) }

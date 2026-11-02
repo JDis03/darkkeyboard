@@ -1,179 +1,149 @@
 package org.dark.keyboard.util
 
 import android.content.Context
+import android.util.Log
 import timber.log.Timber
 import java.io.File
-import java.io.FileWriter
-import java.io.IOException
+import java.io.Writer
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Custom Timber.Tree que escribe logs a archivos.
- *
- * Basado en el sistema de logs de DarkRDP.
- *
- * Ruta: {cacheDir}/logs/
- */
-class FileLoggingTree(private val context: Context) : Timber.Tree() {
+/** Best-effort diagnostic logs. Producers never open, stat, write or flush files. */
+class FileLoggingTree internal constructor(
+    private val logDir: File,
+    private val openWriter: (File) -> Writer = { it.bufferedWriter() },
+    private val maxFileSizeBytes: Long = MAX_FILE_SIZE_BYTES
+) : Timber.Tree() {
+    constructor(context: Context) : this(File(context.cacheDir, "logs"))
+
+    private sealed class Command {
+        class Entry(val epoch: Long, val time: Long, val priority: Int, val tag: String?, val message: String) : Command()
+    }
 
     companion object {
-        private const val TAG = "FileLoggingTree"
-        private const val MAX_LOG_FILES = 5
-        private const val MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024 // 5MB
-        private const val LOG_PREFIX = "darkime_"
-        private const val LOG_SUFFIX = ".log"
+        internal const val QUEUE_CAPACITY = 128
+        private const val MAX_MESSAGE_LENGTH = 4096
+        private const val MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024
     }
 
-    private val logDir: File = File(context.cacheDir, "logs").apply {
-        if (!exists()) mkdirs()
-    }
-
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-    private val fileNameFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
-
-    private var currentLogFile: File? = null
-    private var fileWriter: FileWriter? = null
-
-    /**
-     * Defensa en profundidad: cuando el campo activo es sensible (password, PIN,
-     * numérico, etc. — ver AppInputProfile.Mode.DIRECT), DarkIME2 pone este flag
-     * en true y el log() de abajo deja de escribir a disco por completo mientras
-     * dure. Los mensajes individuales ya NO deberían llevar contenido tecleado
-     * (ver AGENTS.md / decisión de seguridad "no-content-logging"), pero este
-     * flag cubre el caso de que algún log futuro se agregue por error.
-     */
-    @Volatile var sensitiveModeActive: Boolean = false
-
-    init {
-        initLogFile()
-        cleanOldLogs()
-        android.util.Log.i(TAG, "Initialized. Log dir: ${logDir.absolutePath}, files: ${getLogFiles().size}")
-    }
-
-    private fun initLogFile() {
-        try {
-            val timestamp = fileNameFormat.format(Date())
-            currentLogFile = File(logDir, "${LOG_PREFIX}${timestamp}${LOG_SUFFIX}")
-            fileWriter = FileWriter(currentLogFile, true)
-
-            // Write header
-            fileWriter?.apply {
-                write("=".repeat(80) + "\n")
-                write("DarkIME Log Session Started\n")
-                write("Timestamp: ${dateFormat.format(Date())}\n")
-                write("Android Version: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})\n")
-                write("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n")
-                write("=".repeat(80) + "\n\n")
-                flush()
-            }
-        } catch (e: IOException) {
-            e.printStackTrace()
+    private val queue = ArrayBlockingQueue<Command>(QUEUE_CAPACITY)
+    private val closed = AtomicBoolean(false)
+    private val clearRequested = AtomicBoolean(false)
+    private val privacyEpoch = AtomicLong(0)
+    @Volatile private var sensitive = false
+    var sensitiveModeActive: Boolean
+        get() = sensitive
+        set(value) {
+            // Invalidate queued entries even if the sensitive field ends before they drain.
+            privacyEpoch.incrementAndGet()
+            sensitive = value
         }
+
+    @Volatile private var currentLogFile: File? = null
+    // Everything below is worker-owned, including date formatting and byte accounting.
+    private var writer: Writer? = null
+    private var writtenBytes = 0L
+    private val worker = Thread({ runWriter() }, "DarkKeyboard-logs").apply {
+        isDaemon = true
+        start()
     }
 
-    private fun cleanOldLogs() {
-        try {
-            val logFiles = logDir.listFiles { file ->
-                file.name.startsWith(LOG_PREFIX) && file.name.endsWith(LOG_SUFFIX)
-            }?.sortedByDescending { it.lastModified() } ?: return
-
-            logFiles.drop(MAX_LOG_FILES).forEach { it.delete() }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    private fun rotateIfNeeded() {
-        currentLogFile?.let { file ->
-            if (file.length() > MAX_FILE_SIZE_BYTES) {
-                try {
-                    fileWriter?.close()
-                    initLogFile()
-                    cleanOldLogs()
-                } catch (e: IOException) {
-                    e.printStackTrace()
-                }
-            }
-        }
-    }
+    public override fun isLoggable(tag: String?, priority: Int): Boolean =
+        priority >= Log.INFO && !sensitive && !closed.get()
 
     override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-        if (sensitiveModeActive) return  // No persistir nada mientras el campo activo es sensible
+        val epoch = privacyEpoch.get()
+        if (!isLoggable(tag, priority)) return
+        // Timber already incorporates a throwable into message. Do not append it twice.
+        // Drop newest under pressure: logging must never back-pressure the keyboard.
+        queue.offer(Command.Entry(epoch, System.currentTimeMillis(), priority,
+            tag?.take(128), message.take(MAX_MESSAGE_LENGTH)))
+    }
+
+    private fun runWriter() {
+        val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
         try {
-            rotateIfNeeded()
-
-            val timestamp = dateFormat.format(Date())
-            val level = when (priority) {
-                android.util.Log.VERBOSE -> "V"
-                android.util.Log.DEBUG -> "D"
-                android.util.Log.INFO -> "I"
-                android.util.Log.WARN -> "W"
-                android.util.Log.ERROR -> "E"
-                android.util.Log.ASSERT -> "A"
-                else -> "?"
-            }
-
-            val logLine = StringBuilder()
-            logLine.append("[$timestamp] ")
-            logLine.append("$level/")
-            logLine.append(tag ?: "DarkIME")
-            logLine.append(": ")
-            logLine.append(message)
-            logLine.append("\n")
-
-            t?.let {
-                logLine.append("Exception: ${it.javaClass.simpleName}: ${it.message}\n")
-                logLine.append(it.stackTraceToString())
-                logLine.append("\n")
-            }
-
-            synchronized(this) {
-                fileWriter?.apply {
-                    write(logLine.toString())
-                    flush()
+            while (!closed.get() || queue.isNotEmpty() || clearRequested.get()) {
+                if (clearRequested.getAndSet(false)) {
+                    closeWriter()
+                    try {
+                        getLogFiles().forEach { it.delete() }
+                        currentLogFile = null
+                    } catch (_: Exception) { /* A failed clear must not stop the worker. */ }
+                }
+                val command = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                try {
+                    when (command) {
+                        is Command.Entry -> {
+                            if (sensitive || command.epoch != privacyEpoch.get()) continue
+                            val level = when (command.priority) {
+                                Log.INFO -> "I"
+                                Log.WARN -> "W"
+                                Log.ERROR -> "E"
+                                Log.ASSERT -> "A"
+                                else -> "?"
+                            }
+                            val line = "[${format.format(Date(command.time))}] $level/${command.tag ?: "DarkIME"}: ${command.message}\n"
+                            if (writer == null || writtenBytes >= maxFileSizeBytes) createFile()
+                            writer?.write(line)
+                            writtenBytes += line.toByteArray(Charsets.UTF_8).size
+                            // Flush once per drained batch, never on the producer thread.
+                            if (queue.isEmpty()) writer?.flush()
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Never recursively log logger errors, or retry from the UI thread.
+                    closeWriter()
                 }
             }
-        } catch (e: IOException) {
-            e.printStackTrace()
+        } finally {
+            closeWriter()
         }
     }
 
-    fun close() {
-        try {
-            fileWriter?.apply {
-                write("\n" + "=".repeat(80) + "\n")
-                write("Log Session Ended: ${dateFormat.format(Date())}\n")
-                write("=".repeat(80) + "\n")
-                flush()
-                close()
-            }
-            fileWriter = null
-        } catch (e: IOException) {
-            e.printStackTrace()
-        }
+    private fun createFile() {
+        closeWriter()
+        logDir.mkdirs()
+        val file = File.createTempFile("darkime_", ".log", logDir)
+        writer = openWriter(file)
+        currentLogFile = file
+        writtenBytes = 0
+        getLogFiles().filter { it != file }.drop(4).forEach { it.delete() }
     }
 
-    fun getLogFiles(): List<File> {
-        return logDir.listFiles { file ->
-            file.name.startsWith(LOG_PREFIX) && file.name.endsWith(LOG_SUFFIX)
-        }?.sortedByDescending { it.lastModified() } ?: emptyList()
+    private fun closeWriter() {
+        try { writer?.close() } catch (_: Exception) { /* Diagnostics are best effort. */ }
+        writer = null
     }
+
+    /** Non-blocking: drain accepted entries and close on the owner thread. Idempotent. */
+    fun close() { closed.set(true) }
+
+    // Settings-only inspection APIs; never used from the typing path.
+    fun getLogFiles(): List<File> = logDir.listFiles { file ->
+        file.name.startsWith("darkime_") && file.name.endsWith(".log")
+    }?.sortedByDescending { it.lastModified() } ?: emptyList()
 
     fun getCurrentLogFile(): File? = currentLogFile
 
-    fun getTotalLogSizeMB(): Double {
-        val totalBytes = logDir.listFiles()?.sumOf { it.length() } ?: 0L
-        return totalBytes / (1024.0 * 1024.0)
-    }
+    fun getTotalLogSizeMB(): Double = getLogFiles().sumOf { it.length() } / (1024.0 * 1024.0)
 
     fun clearAllLogs() {
-        try {
-            fileWriter?.close()
-            logDir.listFiles()?.forEach { it.delete() }
-            initLogFile()
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        if (closed.get()) return
+        privacyEpoch.incrementAndGet()
+        queue.clear()
+        // Control requests cannot compete with/drop behind the bounded data queue.
+        clearRequested.set(true)
+    }
+
+    /** Test-only wait; production close deliberately never joins the writer. */
+    internal fun awaitClosed(timeoutMillis: Long): Boolean {
+        worker.join(timeoutMillis)
+        return !worker.isAlive
     }
 }

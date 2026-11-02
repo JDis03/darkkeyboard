@@ -32,6 +32,7 @@ import org.dark.keyboard.suggestions.InputLearningController
 import org.dark.keyboard.suggestions.SuggestionEngine
 import org.dark.keyboard.suggestions.SuggestionTarget
 import org.dark.keyboard.util.FileLoggingTree
+import org.dark.keyboard.util.DiagnosticLogging
 import org.dark.keyboard.util.finishAutocorrect
 import org.dark.keyboard.util.finishAutocorrectIfActive
 import timber.log.Timber
@@ -133,19 +134,14 @@ class DarkIME2 : InputMethodService() {
     
 
     
+    private var diagnosticLogging: DiagnosticLogging? = null
+
     override fun onCreate() {
         super.onCreate()
 
-        // Plantar FileLoggingTree para logs compartibles
-        fileLoggingTree = FileLoggingTree(this).also {
-            Timber.plant(it)
-            Timber.plant(object : Timber.DebugTree() {
-                override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-                    android.util.Log.println(priority, tag ?: "DarkIME", message)
-                }
-            })
-
-        }
+        diagnosticLogging = DiagnosticLogging.install(this,
+            applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+        fileLoggingTree = diagnosticLogging?.fileTree
 
         prefs = PreferenceManager.getDefaultSharedPreferences(this)
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
@@ -466,12 +462,6 @@ class DarkIME2 : InputMethodService() {
         if (ctrl) metaState = metaState or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
         if (alt) metaState = metaState or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
 
-        // Seguridad: nunca loguear el caracter real (code ES el valor ASCII para
-        // letras/digitos/puntuacion) — solo se loguea el code para teclas
-        // especiales (delete, enter, etc.), que no revelan contenido tecleado.
-        val isPrintableChar = code in 32..126
-        Timber.d("handleKey: code=${if (isPrintableChar) "<char>" else code}, shift=$shift, ctrl=$ctrl, alt=$alt, fn=$fn")
-
         when (code) {
 
             // ── Backspace ─────────────────────────────────────────────────
@@ -777,16 +767,13 @@ class DarkIME2 : InputMethodService() {
                             
                             // Autocorrect disabled? Direct commit (no composing/underline)
                             // Suggestions still work via textBeforeCursor
-                            Timber.d("Letter key: autocorrect.isEnabled=${autocorrect.isEnabled}")
                             if (!autocorrect.isEnabled) {
-                                Timber.d(">>> DIRECT COMMIT (autocorrect OFF)")
                                 ic.commitText(char, 1)
                                 expectedSelStart += 1
                                 updateSuggestions()
                                 return
                             }
                             
-                            Timber.d(">>> COMPOSING (autocorrect ON)")
                             
                             // Composing broken (IC doesn't support it)? Direct commit
                             if (composingBroken) {
@@ -1193,8 +1180,9 @@ class DarkIME2 : InputMethodService() {
         // Unregister preference listener
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         
-        // Close file logging
-        fileLoggingTree?.close()
+        diagnosticLogging?.close()
+        diagnosticLogging = null
+        fileLoggingTree = null
         
         super.onDestroy()
     }

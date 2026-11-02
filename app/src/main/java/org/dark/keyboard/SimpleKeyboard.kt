@@ -39,7 +39,7 @@ class SimpleKeyboard(
             showExtensionRow: Boolean = true
         ): SimpleKeyboard {
             val xmlString = inputStream.bufferedReader().readText()
-            Timber.d("Parsing custom layout XML (${xmlString.length} chars):\n${xmlString.take(300)}")
+            Timber.d("Parsing custom layout XML (%d chars)", xmlString.length)
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
             parser.setInput(xmlString.reader())
@@ -218,11 +218,6 @@ class SimpleKeyboard(
                                             code = 0
                                         }
                                         
-                                        // Debug log for special keys
-                                        if (code == 9 || code == 10) {
-                                             Timber.d("Parsed special key: label=$labelAttr code=$code")
-                                        }
-
                                         val key = Key(
                                             label = labelAttr,
                                             code = code,
@@ -239,7 +234,6 @@ class SimpleKeyboard(
                                         )
                                         row.keys.add(key)
                                         currentX += keyWidth
-                                         Timber.d("Added key: label=$labelAttr, code=$code, x=${key.x}, width=${key.width}")
                                     }
                                 }
                             }
@@ -292,7 +286,7 @@ class SimpleKeyboard(
                 rows.forEachIndexed { i, r ->
                     Timber.e("  Row[$i]: ${r.keys.size} keys, y=${r.y}, height=${r.defaultKeyHeight}, isExtension=${r.isExtension}")
                     r.keys.take(3).forEachIndexed { j, k ->
-                        Timber.e("    Key[$j]: label='${k.label}' code=${k.code} x=${k.x} y=${k.y} w=${k.width} h=${k.height}")
+                        Timber.d("Key[%d] geometry: x=%d y=%d w=%d h=%d", j, k.x, k.y, k.width, k.height)
                     }
                 }
             }

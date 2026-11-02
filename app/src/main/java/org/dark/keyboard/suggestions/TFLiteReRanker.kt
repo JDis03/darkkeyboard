@@ -196,7 +196,6 @@ class TFLiteReRanker(private val context: Context) : ReRanker {
             val t5Scores = candidates.mapNotNull { word ->
                 val wordEmb = getOrComputeEmbedding(word) ?: return@mapNotNull null
                 val score = cosineSimilarity(ctxEmb, wordEmb)
-                Timber.v("T5 '$word' score=${"%.4f".format(score)}")
                 word to score
             }.toMap()
 

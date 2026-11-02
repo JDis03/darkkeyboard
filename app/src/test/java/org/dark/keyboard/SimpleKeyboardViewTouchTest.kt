@@ -19,6 +19,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import java.time.Duration
+import timber.log.Timber
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [21, 33], manifest = Config.NONE)
@@ -73,6 +74,31 @@ class SimpleKeyboardViewTouchTest {
         send(MotionEvent.ACTION_DOWN, pointers = arrayOf(at(7, a)))
         send(MotionEvent.ACTION_UP, pointers = arrayOf(at(7, a)))
         assertEquals(listOf('a'.code), codes)
+    }
+
+    @Test
+    fun `touch hit testing overlaps and key dispatch emit no typing logs at source`() {
+        val messages = mutableListOf<String>()
+        val collector = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                messages += message
+            }
+        }
+        // Deliberately collect ALL levels, independent of the installed sinks' filters.
+        Timber.plant(collector)
+        try {
+            view.setKeyboard(keyboard(a, b.copy(x = a.x), key('⇥', 240, Key.CODE_TAB)))
+            send(MotionEvent.ACTION_DOWN, pointers = arrayOf(at(7, a)))
+            send(MotionEvent.ACTION_MOVE, pointers = arrayOf(at(7, a)))
+            send(MotionEvent.ACTION_UP, pointers = arrayOf(at(7, a)))
+            val tab = key('⇥', 240, Key.CODE_TAB)
+            send(MotionEvent.ACTION_DOWN, pointers = arrayOf(at(7, tab)))
+            send(MotionEvent.ACTION_UP, pointers = arrayOf(at(7, tab)))
+            assertEquals(listOf('a'.code, Key.CODE_TAB), codes)
+            assertTrue("Typing must not log even with unfiltered sinks: $messages", messages.isEmpty())
+        } finally {
+            Timber.uproot(collector)
+        }
     }
 
     @Test

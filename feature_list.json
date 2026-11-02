@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "fix-nonblocking-private-logging",
+      "name": "Fluidez y privacidad: logging diagnóstico fuera de la ruta de pulsación",
+      "description": "TODO1170: retirar contenido de teclas/candidatos en origen; árboles solo debug, INFO+ y bloqueo sensible en disco y Logcat. Escritura, rotación y cierre en worker único con cola acotada sin esperar al disco desde UI. Desplantar árboles propios al destruir IME. Sin modificar edición, popups ni multitoque.",
+      "dependencies": [],
+      "status": "done",
+      "evidence": "./init.sh BUILD SUCCESSFUL: 344/344 pruebas por variante debug y release, sin errores/skips (318 baseline; migradas 8 pruebas síncronas, 34 ejecuciones nuevas/adaptadas en API21/33, neto +26). Writer simulado bloqueado demuestra productor/cierre sin esperar disco, cola acotada128 y descarte, orden/drain/rotación5archivos, fallos de disco, truncado4096, bloqueo sensible e invalidación de pendientes. Borrado mediante flag de control fuera de cola probado con saturación y4productores. Tests de trees/lifecycle ambos sinks y ALLlevels sin contenido de hit-test/Tab/customXML. Árboles solo app debuggable mediante FLAG_DEBUGGABLE (sin BuildConfig/toolchain changes), mínimoINFO; cierre idempotente y uproot de árboles propios. Revisión independiente final sin bloqueantes. :app:assembleDebug y apksigner verify OK; git diff --check limpio. assembleRelease intentado y bloqueado por147errores lintXMLpreexistentes ResAuto/NamespaceTypo; registradoTODO separado, sin ocultar lint. APK debug no instalado; no benchmark físico, no lectura/purga automática de logs históricos."
+    },
+    {
       "id": "fix-private-input-learning",
       "name": "Privacidad: impedir aprendizaje de campos sensibles y sesiones no personalizables",
       "description": "TODO 1169. Política por sesión de editor, bloqueada por defecto y revocable al cambiar/finalizar el campo. No leer contexto para aprender cuando el campo es sensible o pide IME_FLAG_NO_PERSONALIZED_LEARNING. Exigir el permiso de sesión en las APIs de aprendizaje de todos los motores, incluidas aceptaciones de sugerencias y trabajos de Enter pendientes. Preservar aprendizaje normal y el historial previo. Sin cambios a logging, edición, multitoque ni toolchain.",
