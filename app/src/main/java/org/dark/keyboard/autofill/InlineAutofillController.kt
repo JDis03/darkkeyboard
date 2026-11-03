@@ -2,7 +2,6 @@ package org.dark.keyboard.autofill
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +18,7 @@ import androidx.autofill.inline.UiVersions
 import androidx.autofill.inline.common.TextViewStyle
 import androidx.autofill.inline.common.ViewStyle
 import androidx.autofill.inline.v1.InlineSuggestionUi
+import org.dark.keyboard.R
 import timber.log.Timber
 
 /**
@@ -26,6 +26,9 @@ import timber.log.Timber
  *
  * Responsibilities:
  * - Build InlineSuggestionsRequest with dark theme styling matching DarkKeyboard.
+ * - CRITICAL IPC FIX: Use Icon.createWithResource (never Icon.createWithBitmap) so
+ *   the style bundle contains NO file descriptors/ashmem, which causes crashes in
+ *   client apps (e.g. Vivaldi/Chromium: "Not allowed to write file descriptors here").
  * - Inflate and display InlineContentView items inside the suggestion strip container.
  * - Manage visibility transitions between normal word suggestions and autofill chips.
  * - Ensure non-focusable chips so keyboard input focus is preserved (pattern from Gboard 18).
@@ -36,6 +39,8 @@ class InlineAutofillController(
     private val inlineScrollView: View?,
     private val inlineContainer: LinearLayout?
 ) {
+
+    private var currentSessionId = 0L
 
     /**
      * Creates an InlineSuggestionsRequest if running on API 30+ (Android 11+).
@@ -71,6 +76,7 @@ class InlineAutofillController(
      * Clears all autofill chips and restores the normal word suggestion bar.
      */
     fun clear() {
+        currentSessionId++
         inlineContainer?.removeAllViews()
         inlineScrollView?.visibility = View.GONE
         normalSuggestionBar?.visibility = View.VISIBLE
@@ -86,30 +92,31 @@ class InlineAutofillController(
     @RequiresApi(Build.VERSION_CODES.R)
     private fun createRequestInternal(context: Context): InlineSuggestionsRequest {
         val density = context.resources.displayMetrics.density
-        val heightPx = (36 * density).toInt()
+        val minHeightPx = (24 * density).toInt()
+        val maxHeightPx = (36 * density).toInt()
         val minWidthPx = (48 * density).toInt()
         val maxWidthPx = (320 * density).toInt()
 
-        val minSize = Size(minWidthPx, heightPx)
-        val maxSize = Size(maxWidthPx, heightPx)
-
-        // Dark theme background chip: #263238 with 8dp rounded corners
-        val chipBackground = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 8f * density
-            setColor(0xFF263238.toInt())
-        }
+        val minSize = Size(minWidthPx, minHeightPx)
+        val maxSize = Size(maxWidthPx, maxHeightPx)
 
         val stylesBuilder = UiVersions.newStylesBuilder()
+
+        // CRITICAL: Must use Icon.createWithResource to avoid Ashmem FileDescriptors
+        // crossing IPC boundaries into client apps.
+        val chipIcon = Icon.createWithResource(context, R.drawable.autofill_inline_chip_bg)
 
         val v1Style = InlineSuggestionUi.newStyleBuilder()
             .setChipStyle(
                 ViewStyle.Builder()
-                    .setBackground(Icon.createWithBitmap(
-                        // Create rounded bitmap or drawable representation
-                        createChipBackgroundBitmap(context, chipBackground, minWidthPx, heightPx)
-                    ))
+                    .setBackground(chipIcon)
                     .setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+                    .build()
+            )
+            .setSingleIconChipStyle(
+                ViewStyle.Builder()
+                    .setBackground(chipIcon)
+                    .setPadding((4 * density).toInt(), 0, (4 * density).toInt(), 0)
                     .build()
             )
             .setTitleStyle(
@@ -150,6 +157,7 @@ class InlineAutofillController(
         val context = container.context
 
         container.removeAllViews()
+        val thisSession = ++currentSessionId
 
         val density = context.resources.displayMetrics.density
         val chipMargin = (4 * density).toInt()
@@ -157,7 +165,7 @@ class InlineAutofillController(
         for (suggestion in suggestions) {
             val size = Size(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             suggestion.inflate(context, size, context.mainExecutor) { view: InlineContentView? ->
-                if (view != null) {
+                if (view != null && thisSession == currentSessionId) {
                     // Pattern reversed from Gboard ProactiveSuggestionsClippableHolderView:
                     // Chip must be non-focusable so it doesn't steal focus from editor
                     view.isFocusable = false
@@ -179,22 +187,5 @@ class InlineAutofillController(
         }
 
         return true
-    }
-
-    private fun createChipBackgroundBitmap(
-        context: Context,
-        drawable: GradientDrawable,
-        width: Int,
-        height: Int
-    ): android.graphics.Bitmap {
-        val bitmap = android.graphics.Bitmap.createBitmap(
-            width.coerceAtLeast(1),
-            height.coerceAtLeast(1),
-            android.graphics.Bitmap.Config.ARGB_8888
-        )
-        val canvas = android.graphics.Canvas(bitmap)
-        drawable.setBounds(0, 0, canvas.width, canvas.height)
-        drawable.draw(canvas)
-        return bitmap
     }
 }

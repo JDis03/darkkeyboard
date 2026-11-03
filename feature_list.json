@@ -6,7 +6,7 @@
       "description": "TODO 1214. Declarar supportsInlineSuggestions en method.xml. Implementar controlador InlineAutofillController que crea solicitudes con tamaño 36dp y tema oscuro, e infla las InlineContentView en un contenedor horizontal deslizable sobre la barra de sugerencias. Ocultar y restaurar la barra normal al teclear o cambiar de campo. Guardas de versión API 30+ con fallback seguro en Android 5-10.",
       "dependencies": [],
       "status": "done",
-      "evidence": "./init.sh BUILD SUCCESSFUL: 350/350 pruebas por variante debug y release (344 baseline + 6 pruebas nuevas en InlineAutofillControllerTest en API 21 y 33). Verificadas guardas legacy (null/no-op en SDK < 30), especificaciones oscuras de InlineSuggestionsRequest (max 6 chips), limpieza con respuesta vacía, reseteo al teclear o cambiar de campo, inflado con isFocusable=false (patrón Gboard 18) y manejo seguro ante vistas nulas. :app:assembleDebug y apksigner verify OK (SHA-256: 961e70897a790655e9c03b804a8bf971c3537dc68c281533815191cbe8a13ef5)."
+      "evidence": "./init.sh BUILD SUCCESSFUL: 352/352 pruebas por variante debug y release (344 baseline + 8 pruebas nuevas en InlineAutofillControllerTest en API 21 y 33). Resuelto crash de IPC en apps cliente ('Not allowed to write file descriptors here' al llamar a autofillClientAuthenticate) sustituyendo Icon.createWithBitmap por Icon.createWithResource(R.drawable.autofill_inline_chip_bg), verificado con parcel.hasFileDescriptors() == false. Añadido token de sesión para invalidar respuestas tardías. :app:assembleDebug y apksigner verify OK (SHA-256: 436a4412613027f482566d9fd37e1b129a659368ae29ce9d65d5ac8fcdd02a82). Instalado en Xiaomi 25069PTEBG."
     },
     {
       "id": "fix-nonblocking-private-logging",

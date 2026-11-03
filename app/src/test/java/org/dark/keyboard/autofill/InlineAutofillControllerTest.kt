@@ -144,6 +144,61 @@ class InlineAutofillControllerTest {
 
     @Test
     @Config(sdk = [33])
+    fun `specs bundle has no file descriptors and parcels safely`() {
+        val request = controller.createInlineSuggestionsRequest(context)
+        assertNotNull(request)
+        val style = request!!.inlinePresentationSpecs.first().style
+        assertNotNull(style)
+
+        val parcel = android.os.Parcel.obtain()
+        try {
+            parcel.writeBundle(style)
+            parcel.setDataPosition(0)
+            assertFalse("Must NOT contain file descriptors (prevents client crash)", parcel.hasFileDescriptors())
+
+            val readBack = parcel.readBundle(javaClass.classLoader)
+            assertNotNull(readBack)
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun `stale responses from older sessions do not inject views after clear`() {
+        var lateCallback: java.util.function.Consumer<android.widget.inline.InlineContentView>? = null
+        val suggestion = mock<android.view.inputmethod.InlineSuggestion>()
+        val dummyContentView = mock<android.widget.inline.InlineContentView>()
+        whenever(dummyContentView.layoutParams).thenReturn(LinearLayout.LayoutParams(100, 100))
+
+        org.mockito.kotlin.doAnswer { invocation ->
+            lateCallback = invocation.getArgument(3)
+            null
+        }.whenever(suggestion).inflate(
+            org.mockito.kotlin.any(),
+            org.mockito.kotlin.any(),
+            org.mockito.kotlin.any(),
+            org.mockito.kotlin.any()
+        )
+
+        val response = mock<InlineSuggestionsResponse>()
+        whenever(response.inlineSuggestions).thenReturn(listOf(suggestion))
+
+        controller.handleInlineSuggestionsResponse(response)
+        // User starts typing or changes field before the late async callback arrives:
+        controller.clear()
+
+        // Now the late callback arrives:
+        lateCallback?.accept(dummyContentView)
+
+        // Must still be cleared!
+        assertEquals(0, stripContainer.childCount)
+        assertEquals(View.GONE, scrollView.visibility)
+        assertEquals(View.VISIBLE, normalBar.visibility)
+    }
+
+    @Test
+    @Config(sdk = [33])
     fun `controller handles null views gracefully without exceptions`() {
         val emptyController = InlineAutofillController(null, null, null)
         assertFalse(emptyController.isShowingInlineSuggestions())
