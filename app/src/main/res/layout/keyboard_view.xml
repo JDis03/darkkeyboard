@@ -8,11 +8,39 @@
     android:paddingBottom="48dp">
 
     <!-- Suggestion / Clipboard / Settings bar -->
-    <org.dark.keyboard.SuggestionBarView
-        android:id="@+id/suggestion_bar"
+    <FrameLayout
+        android:id="@+id/suggestion_bar_container"
         android:layout_width="match_parent"
         android:layout_height="36dp"
-        android:background="#1E2A32" />
+        android:background="#1E2A32">
+
+        <!-- Default word completion and utilities bar -->
+        <org.dark.keyboard.SuggestionBarView
+            android:id="@+id/suggestion_bar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#1E2A32" />
+
+        <!-- Inline Autofill suggestions strip (Bitwarden / Password managers) -->
+        <HorizontalScrollView
+            android:id="@+id/inline_suggestions_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scrollbars="none"
+            android:fillViewport="true"
+            android:visibility="gone"
+            android:background="#1E2A32">
+
+            <LinearLayout
+                android:id="@+id/inline_suggestions_strip"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp" />
+        </HorizontalScrollView>
+    </FrameLayout>
 
     <!-- Modifier status bar -->
     <TextView

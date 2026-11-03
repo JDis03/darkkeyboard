@@ -3,6 +3,7 @@ package org.dark.keyboard
 import android.content.Intent
 import android.content.SharedPreferences
 import android.inputmethodservice.InputMethodService
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 
@@ -31,6 +32,9 @@ import org.dark.keyboard.suggestions.FallbackSuggestionEngine
 import org.dark.keyboard.suggestions.InputLearningController
 import org.dark.keyboard.suggestions.SuggestionEngine
 import org.dark.keyboard.suggestions.SuggestionTarget
+import org.dark.keyboard.autofill.InlineAutofillController
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import org.dark.keyboard.util.FileLoggingTree
 import org.dark.keyboard.util.DiagnosticLogging
 import org.dark.keyboard.util.finishAutocorrect
@@ -45,6 +49,7 @@ class DarkIME2 : InputMethodService() {
     private var keyboardView: SimpleKeyboardView? = null
     private var modifierStatusView: TextView? = null
     private var suggestionBarView: SuggestionBarView? = null
+    private var inlineAutofillController: InlineAutofillController? = null
     private var clipboardPopup: ClipboardPopup? = null
     private var isSymbolsMode = false
 
@@ -179,6 +184,7 @@ class DarkIME2 : InputMethodService() {
      override fun onStartInput(attribute: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         inputLearning.startInput(attribute)
+        inlineAutofillController?.clear()
 
         // Clasificar el campo actual y ajustar comportamiento
         profile = AppInputProfile.classify(attribute)
@@ -296,6 +302,14 @@ class DarkIME2 : InputMethodService() {
         keyboardView = layout.findViewById(R.id.keyboard)
         modifierStatusView = layout.findViewById(R.id.modifier_status)
         suggestionBarView = layout.findViewById(R.id.suggestion_bar)
+
+        val inlineScroll = layout.findViewById<View>(R.id.inline_suggestions_scroll)
+        val inlineStrip = layout.findViewById<LinearLayout>(R.id.inline_suggestions_strip)
+        inlineAutofillController = InlineAutofillController(
+            normalSuggestionBar = suggestionBarView,
+            inlineScrollView = inlineScroll,
+            inlineContainer = inlineStrip
+        )
 
         clipboardPopup = ClipboardPopup(this) { text ->
             currentInputConnection?.commitText(text, 1)
@@ -447,6 +461,14 @@ class DarkIME2 : InputMethodService() {
         return layout
     }
     
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
+        return inlineAutofillController?.createInlineSuggestionsRequest(this)
+    }
+
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        return inlineAutofillController?.handleInlineSuggestionsResponse(response) ?: false
+    }
+
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
         // Let Android handle insets automatically
@@ -454,6 +476,9 @@ class DarkIME2 : InputMethodService() {
     }
     
     private fun handleKey(code: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, fn: Boolean) {
+        if (inlineAutofillController?.isShowingInlineSuggestions() == true) {
+            inlineAutofillController?.clear()
+        }
         val learningAction = inputLearning.beginAction()
         val ic = currentInputConnection ?: return
 
@@ -993,6 +1018,7 @@ class DarkIME2 : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        inlineAutofillController?.clear()
         inputLearning.finishInput()
         currentInputConnection?.finishComposingText()
         autocorrect.reset()
@@ -1180,6 +1206,9 @@ class DarkIME2 : InputMethodService() {
         // Unregister preference listener
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         
+        inlineAutofillController?.clear()
+        inlineAutofillController = null
+
         diagnosticLogging?.close()
         diagnosticLogging = null
         fileLoggingTree = null

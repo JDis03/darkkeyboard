@@ -73,6 +73,9 @@ dependencies {
     // Logging
     implementation("com.jakewharton.timber:timber:5.0.1")
 
+    // Autofill Inline Suggestions (Android 11+ / API 30+)
+    implementation("androidx.autofill:autofill:1.1.0")
+
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.preference:preference-ktx:1.2.1")
