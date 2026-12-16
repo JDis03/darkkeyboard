@@ -24,7 +24,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.dark.keyboard.autocorrect.AutocorrectCommitter
 import org.dark.keyboard.autocorrect.AutocorrectEngine
+import org.dark.keyboard.autocorrect.AutocorrectUndoWindow
 import org.dark.keyboard.autocorrect.PersonalDictionary
 import org.dark.keyboard.autocorrect.WordDictionary
 import org.dark.keyboard.suggestions.DictSuggestionEngine
@@ -37,6 +39,7 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import org.dark.keyboard.util.FileLoggingTree
 import org.dark.keyboard.util.DiagnosticLogging
+import org.dark.keyboard.util.cursorPositionOrMinusOne
 import org.dark.keyboard.util.finishAutocorrect
 import org.dark.keyboard.util.finishAutocorrectIfActive
 import timber.log.Timber
@@ -90,9 +93,8 @@ class DarkIME2 : InputMethodService() {
     private lateinit var autocorrect: AutocorrectEngine
     
     // Suggestion-driven autocorrect state
-    private var lastTypedWordBeforeCorrection: String = ""
-    private var lastCorrectedWord: String = ""
-    private var lastActionWasAutocorrect: Boolean = false
+    // Ventana de deshacer de la última autocorrección (ver AutocorrectUndoWindow).
+    private val undoWindow = AutocorrectUndoWindow()
     private val sessionRejectedAutocorrectPairs: MutableSet<String> = mutableSetOf()
     
     // Current input profile (terminal, webview, standard, etc.)
@@ -201,8 +203,14 @@ class DarkIME2 : InputMethodService() {
         terminalBuffer.clear()
         composingBroken = false
         composingFailCount = 0
-        expectedSelStart = -1  // recalculate on next updateSelection
-        expectedSelEnd = -1
+        undoWindow.close()
+        // Posición inicial que informa el editor (-1 si no la conoce).
+        expectedSelStart = attribute?.initialSelStart ?: -1
+        expectedSelEnd = attribute?.initialSelEnd ?: -1
+        if (expectedSelStart < 0 || expectedSelEnd < 0) {
+            expectedSelStart = -1
+            expectedSelEnd = -1
+        }
         hasActiveSelection = false
         autocorrect.onEditorChanged(attribute)
         // AppInputProfile gana sobre onEditorChanged — browsers ignoran FLAG_NO_SUGGESTIONS del HTML
@@ -229,6 +237,17 @@ class DarkIME2 : InputMethodService() {
         private const val KEYCODE_DELETE = -5
         private const val KEYCODE_SHIFT = -1
         private const val KEYCODE_ENTER = 10
+
+        // Teclas que no cierran la ventana de deshacer de la autocorrección:
+        // solo cambian modificadores y no tocan el texto ni el cursor.
+        private val UNDO_NEUTRAL_CODES = setOf(
+            KEYCODE_SHIFT,
+            Key.CODE_CTRL_LEFT,
+            Key.CODE_ALT_LEFT,
+            Key.CODE_FN,
+            Key.CODE_CAPS_LOCK,
+            Key.CODE_META_LEFT,
+        )
 
         var fileLoggingTree: FileLoggingTree? = null
             private set
@@ -289,6 +308,35 @@ class DarkIME2 : InputMethodService() {
     private var expectedSelStart = -1
     private var expectedSelEnd = -1
 
+    /**
+     * Mueve el cursor esperado [delta] posiciones tras una operación nuestra.
+     * Si la posición es desconocida (-1) la deja así: se recalcula en el próximo
+     * onUpdateSelection. No usar getTextBeforeCursor(n).length: se recorta a n.
+     */
+    private fun advanceExpected(delta: Int) {
+        if (expectedSelStart < 0 || expectedSelEnd < 0) {
+            resetExpected()
+            return
+        }
+        expectedSelStart = (expectedSelStart + delta).coerceAtLeast(0)
+        expectedSelEnd = expectedSelStart
+    }
+
+    /** Cursor esperado tras un backspace simple: borra la selección o un carácter. */
+    private fun expectAfterDeleteBackward() {
+        if (expectedSelStart >= 0 && expectedSelEnd >= 0 && expectedSelStart != expectedSelEnd) {
+            expectedSelStart = minOf(expectedSelStart, expectedSelEnd)
+            expectedSelEnd = expectedSelStart
+        } else {
+            advanceExpected(-1)
+        }
+    }
+
+    private fun resetExpected() {
+        expectedSelStart = -1
+        expectedSelEnd = -1
+    }
+
     // ── Selection safety ─────────────────────────────────────────────────────
     // true cuando el usuario tiene texto seleccionado (selStart != selEnd).
     // Detectado en onUpdateSelection, consumido en handleKey.
@@ -317,6 +365,7 @@ class DarkIME2 : InputMethodService() {
 
         suggestionBarView?.listener = object : SuggestionBarView.Listener {
             override fun onSuggestionClick(text: String) {
+                undoWindow.close()
                 val learningAction = inputLearning.beginAction()
                 val ic = currentInputConnection ?: return
 
@@ -428,6 +477,7 @@ class DarkIME2 : InputMethodService() {
                 handleKey(code, shift, ctrl, alt, fn)
             }
             override fun onText(text: CharSequence) {
+                undoWindow.close()
                 // Arrow glyphs from dpad popups (▽→◁, △→▷) must move the cursor,
                 // not insert the literal glyph into the text field.
                 if (text.length == 1) {
@@ -479,6 +529,11 @@ class DarkIME2 : InputMethodService() {
         if (inlineAutofillController?.isShowingInlineSuggestions() == true) {
             inlineAutofillController?.clear()
         }
+        // Cualquier tecla que no sea backspace ni un modificador cierra la ventana
+        // de deshacer: solo el backspace inmediato a la corrección la deshace.
+        if (code != KEYCODE_DELETE && code !in UNDO_NEUTRAL_CODES) {
+            undoWindow.close()
+        }
         val learningAction = inputLearning.beginAction()
         val ic = currentInputConnection ?: return
 
@@ -495,34 +550,29 @@ class DarkIME2 : InputMethodService() {
                     terminalBuffer.deleteCharAt(terminalBuffer.length - 1)
                 }
                 
-                // NEW: Undo suggestion-driven autocorrect (patrón Gboard replaceText)
-                if (lastActionWasAutocorrect) {
-                    val originalCursor = expectedSelStart  // después de "sale "
-                    val startPos = (originalCursor - lastCorrectedWord.length - 1).coerceAtLeast(0)  // antes de "sale "
-                    val endPos = originalCursor
-                    val undoCursorPos = startPos + lastTypedWordBeforeCorrection.length
-                    expectedSelStart = undoCursorPos
-                    expectedSelEnd = undoCursorPos
-
-                    ic.beginBatchEdit()
-                    ic.finishAutocorrect(autocorrect)
-                    if (android.os.Build.VERSION.SDK_INT >= 34) {
-                        // Reemplaza "sale " con "salte" — sin espacio al restaurar
-                        ic.replaceText(startPos, endPos, lastTypedWordBeforeCorrection, 1, null)
-                    } else {
-                        ic.setSelection(endPos, endPos)
-                        ic.deleteSurroundingText(endPos - startPos, 0)
-                        ic.commitText(lastTypedWordBeforeCorrection, 1)
+                // Deshacer la autocorrección del espacio: solo el primer backspace
+                // justo después, sin Ctrl, sin selección y con el cursor donde quedó.
+                // Ctrl+Backspace cierra la ventana y borra la palabra.
+                val undoRecord = if (ctrl || !undoWindow.isOpen) {
+                    undoWindow.close()
+                    null
+                } else {
+                    undoWindow.consumeForBackspace(
+                        hasSelection = hasActiveSelection,
+                        cursorNow = ic.cursorPositionOrMinusOne(),
+                    )
+                }
+                if (undoRecord != null) {
+                    if (AutocorrectCommitter.undo(ic, undoRecord)) {
+                        autocorrect.onFinishComposing()
+                        advanceExpected(undoRecord.original.length - undoRecord.inserted.length)
+                        sessionRejectedAutocorrectPairs.add("${undoRecord.original}→${undoRecord.corrected}")
+                        Timber.i("Autocorrect undo: (${undoRecord.corrected.length} chars) → (${undoRecord.original.length} chars)")
+                        updateSuggestions()
+                        return
                     }
-                    ic.endBatchEdit()
-
-                    autocorrect.onFinishComposing()
-                    sessionRejectedAutocorrectPairs.add("$lastTypedWordBeforeCorrection→$lastCorrectedWord")
-                    lastActionWasAutocorrect = false
-
-                    Timber.i("Autocorrect undo: (${lastCorrectedWord.length} chars) → (${lastTypedWordBeforeCorrection.length} chars)")
-                    updateSuggestions()
-                    return
+                    // El texto antes del cursor ya no es la corrección: backspace normal.
+                    Timber.w("Autocorrect undo skipped: text before cursor changed")
                 }
                 
                 if (ctrl) {
@@ -531,8 +581,7 @@ class DarkIME2 : InputMethodService() {
                 } else if (!autocorrect.isEnabled) {
                     // Autocorrect OFF: simple backspace
                     sendSimpleKeyEvent(KeyEvent.KEYCODE_DEL)
-                    expectedSelStart = maxOf(0, expectedSelStart - 1)
-                    expectedSelEnd = expectedSelStart
+                    expectAfterDeleteBackward()
                     updateSuggestions()
                 } else {
                     when (val result = autocorrect.onBackspace()) {
@@ -589,25 +638,28 @@ class DarkIME2 : InputMethodService() {
                         }
                         is AutocorrectEngine.BackspaceResult.UpdateComposing -> {
                             if (result.remaining.isEmpty()) {
+                                // Borrar la única letra en composición. Antes solo se
+                                // llamaba a finishComposingText, que la confirmaba en
+                                // vez de borrarla: hacían falta dos backspaces.
+                                ic.beginBatchEdit()
+                                val ok = ic.setComposingText("", 1)
                                 ic.finishAutocorrect(autocorrect)
-                                expectedSelStart = ic.getTextBeforeCursor(100, 0)?.length ?: -1
-                                expectedSelEnd = expectedSelStart
+                                ic.endBatchEdit()
+                                if (ok) advanceExpected(-1) else resetExpected()
                             } else {
                                 val ok = ic.setComposingText(result.remaining, 1)
                                 if (!ok) {
                                     Timber.w("Backspace setComposingText failed, resetting")
                                     ic.finishAutocorrect(autocorrect)
-                                    expectedSelStart = -1
+                                    resetExpected()
                                 } else {
-                                    expectedSelStart = ic.getTextBeforeCursor(100, 0)?.length 
-                                        ?: expectedSelStart
+                                    advanceExpected(-1)
                                 }
                             }
                         }
                         AutocorrectEngine.BackspaceResult.Normal -> {
                             sendSimpleKeyEvent(KeyEvent.KEYCODE_DEL)
-                            expectedSelStart = maxOf(0, expectedSelStart - 1)
-                            expectedSelEnd = expectedSelStart
+                            expectAfterDeleteBackward()
                         }
                     }
                 }
@@ -620,6 +672,7 @@ class DarkIME2 : InputMethodService() {
                 // Autocorrect OFF: just insert space
                 if (!autocorrect.isEnabled) {
                     ic.commitText(" ", 1)
+                    advanceExpected(1)
                     updateSuggestions()
                     return
                 }
@@ -636,41 +689,33 @@ class DarkIME2 : InputMethodService() {
                         // Patrón Gboard: siempre finishComposing antes de cualquier reemplazo
                         autocorrect.onFinishComposing()
 
-                        ic.beginBatchEdit()
-                        ic.finishComposingText()     // 1. commit composing → texto normal
-                        
-                        // DESPUÉS de finishComposingText, obtener posición real del cursor
-                        val textAfterFinish = ic.getTextBeforeCursor(1000, 0)?.toString() ?: ""
-                        val cursorPos = textAfterFinish.length
-                        val startPos = (cursorPos - composing.length).coerceAtLeast(0)
-                        val endPos = cursorPos
-                        
-                        // Validar que startPos y endPos son válidos
-                        if (startPos < 0 || endPos < startPos || composing.length > cursorPos) {
-                            Timber.w("Autocorrect: invalid positions (start=$startPos, end=$endPos, composing=${composing.length}, cursor=$cursorPos), skipping")
+                        // Reemplazo con operaciones relativas al cursor, verificando
+                        // que lo que hay antes del cursor es la palabra escrita.
+                        // Antes se calculaba la posición absoluta con el largo de
+                        // getTextBeforeCursor(1000), que se recorta a 1000 caracteres:
+                        // en textos largos replaceText corregía otro tramo del texto.
+                        val applied = AutocorrectCommitter.applyCorrection(ic, composing, candidate.suggestion)
+                        if (!applied) {
+                            Timber.w("Autocorrect: text before cursor doesn't match composing, skipping")
                             ic.commitText(" ", 1)
-                            ic.endBatchEdit()
+                            advanceExpected(1)
+                            updateSuggestions()
                             return
                         }
-                        
-                        val correctionCursorPos = startPos + candidate.suggestion.length + 1
-                        expectedSelStart = correctionCursorPos
-                        expectedSelEnd = correctionCursorPos
 
-                        if (android.os.Build.VERSION.SDK_INT >= 34) {
-                            // API 34+: replaceText atómico (Gboard z5=true path)
-                            ic.replaceText(startPos, endPos, candidate.suggestion + " ", 1, null)
+                        val delta = candidate.suggestion.length + 1 - composing.length
+                        val realCursor = ic.cursorPositionOrMinusOne()
+                        if (realCursor >= 0) {
+                            expectedSelStart = realCursor
+                            expectedSelEnd = realCursor
                         } else {
-                            // Usar deleteSurroundingText con offset RELATIVO al cursor
-                            // beforeLength = cuántos chars borrar ANTES del cursor
-                            ic.deleteSurroundingText(composing.length, 0)  // Borra composing.length chars antes del cursor
-                            ic.commitText(candidate.suggestion + " ", 1)    // Inserta corrección + espacio
+                            advanceExpected(delta)
                         }
-                        ic.endBatchEdit()
-
-                        lastTypedWordBeforeCorrection = composing
-                        lastCorrectedWord = candidate.suggestion
-                        lastActionWasAutocorrect = true
+                        undoWindow.open(
+                            original = composing,
+                            corrected = candidate.suggestion,
+                            anchor = expectedSelStart,
+                        )
 
                         learnAcceptedSuggestion(learningAction, candidate.suggestion) {
                             textBefore.trimEnd().removeSuffix(composing).trimEnd()
@@ -685,6 +730,7 @@ class DarkIME2 : InputMethodService() {
                 // No correction applied — commit space normally
                 ic.finishAutocorrect(autocorrect)
                 ic.commitText(" ", 1)
+                advanceExpected(1)
                 updateSuggestions()
             }
 
@@ -693,12 +739,10 @@ class DarkIME2 : InputMethodService() {
             Key.CODE_CTRL_LEFT -> { }
             Key.CODE_ALT_LEFT -> { }
             Key.CODE_MODE_CHANGE -> {
-                lastActionWasAutocorrect = false
                 ic.finishAutocorrect(autocorrect)
                 switchLayout()
             }
             KEYCODE_ENTER -> {
-                lastActionWasAutocorrect = false
                 ic.finishAutocorrect(autocorrect)
                 terminalBuffer.clear()
                 learnFromCurrentText(learningAction)
@@ -758,9 +802,6 @@ class DarkIME2 : InputMethodService() {
                         // ══════════════════════════════════════════════════════════
                         val c = code.toChar()
                         if (c.isLetter()) {
-                            // Reset autocorrect undo window when typing new letter
-                            lastActionWasAutocorrect = false
-                            
                             var char = c.toString()
                             if (shift) char = char.uppercase()
 
@@ -769,7 +810,7 @@ class DarkIME2 : InputMethodService() {
                                 hasActiveSelection = false
                                 ic.finishAutocorrect(autocorrect)
                                 ic.commitText(char, 1)
-                                expectedSelStart = -1
+                                resetExpected()
                                 Timber.d("Selection replaced with 1 char")
                                 updateSuggestions()
                                 return
@@ -785,7 +826,7 @@ class DarkIME2 : InputMethodService() {
                             if (isTerminalMode) {
                                 ic.commitText(char, 1)
                                 terminalBuffer.append(char)
-                                expectedSelStart += 1
+                                advanceExpected(1)
                                 updateSuggestions()
                                 return
                             }
@@ -794,7 +835,7 @@ class DarkIME2 : InputMethodService() {
                             // Suggestions still work via textBeforeCursor
                             if (!autocorrect.isEnabled) {
                                 ic.commitText(char, 1)
-                                expectedSelStart += 1
+                                advanceExpected(1)
                                 updateSuggestions()
                                 return
                             }
@@ -803,7 +844,7 @@ class DarkIME2 : InputMethodService() {
                             // Composing broken (IC doesn't support it)? Direct commit
                             if (composingBroken) {
                                 ic.commitText(char, 1)
-                                expectedSelStart += 1
+                                advanceExpected(1)
                                 updateSuggestions()
                                 return
                             }
@@ -822,15 +863,15 @@ class DarkIME2 : InputMethodService() {
                                             ic.finishAutocorrect(autocorrect)
                                             ic.commitText(char, 1)
                                         }
-                                        expectedSelStart = -1
+                                        resetExpected()
                                     } else {
                                         composingFailCount = 0
-                                        expectedSelStart = ic.getTextBeforeCursor(100, 0)?.length ?: expectedSelStart
+                                        advanceExpected(1)
                                     }
                                 }
                                 is AutocorrectEngine.CharResult.CommitDirect -> {
                                     ic.commitText(composing.char, 1)
-                                    expectedSelStart += 1
+                                    advanceExpected(composing.char.length)
                                 }
                             }
                         } else {
@@ -853,12 +894,11 @@ class DarkIME2 : InputMethodService() {
                             // and the handler doesn't know about our autocorrect instance).
                             autocorrect.onFinishComposing()
 
-                            // Cursor math:
-                            // finishComposingText advances cursor by composingWord.length
-                            // commitText advances by char.length (= 1 for punctuation).
-                            // Total advance = composingWord.length + 1.
-                            expectedSelStart += composingWord.length + 1
-                            expectedSelEnd = expectedSelStart
+                            // Cursor math: finishComposingText no mueve el cursor (la palabra
+                            // ya estaba en el campo). commitText avanza lo que inserta: el
+                            // carácter, más la palabra solo en el caso sin composing del IC.
+                            val committedWord = composingWord.isNotEmpty() && !profile.useComposing
+                            advanceExpected((if (committedWord) composingWord.length else 0) + char.length)
                             if (isTerminalMode) terminalBuffer.clear()
                         }
                         updateSuggestions()
@@ -1018,6 +1058,7 @@ class DarkIME2 : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        undoWindow.close()
         inlineAutofillController?.clear()
         inputLearning.finishInput()
         currentInputConnection?.finishComposingText()
@@ -1031,6 +1072,10 @@ class DarkIME2 : InputMethodService() {
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+
+        // Antes de cualquier filtro: el eco de la corrección confirma la ventana de
+        // deshacer y cualquier movimiento del usuario la cierra.
+        undoWindow.onSelectionUpdate(oldSelStart, newSelStart, newSelEnd, candidatesEnd)
         
         // HeliBoard algorithm — isBelatedExpectedUpdate
         // Si el nuevo cursor coincide con nuestro expected → es un update generado

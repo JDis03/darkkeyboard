@@ -1,6 +1,7 @@
 package org.dark.keyboard.util
 
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.SurroundingText
 import org.dark.keyboard.autocorrect.AutocorrectEngine
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -76,5 +77,49 @@ class InputConnectionExtTest {
 
         verify(engine, times(1)).onFinishComposing()
         verify(ic, times(1)).finishComposingText()
+    }
+
+    // ── cursorPositionOrMinusOne ─────────────────────────────────
+
+    @Test
+    fun `cursorPositionOrMinusOne - offset plus collapsed selection`() {
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, 1500))
+
+        assertEquals(1500, ic.cursorPositionOrMinusOne())
+    }
+
+    @Test
+    fun `cursorPositionOrMinusOne - unknown offset gives -1`() {
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, -1))
+
+        assertEquals(-1, ic.cursorPositionOrMinusOne())
+    }
+
+    @Test
+    fun `cursorPositionOrMinusOne - selection gives -1`() {
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("abc", 0, 3, 10))
+
+        assertEquals(-1, ic.cursorPositionOrMinusOne())
+    }
+
+    @Test
+    fun `cursorPositionOrMinusOne - editor without surrounding text gives -1`() {
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(null)
+
+        assertEquals(-1, ic.cursorPositionOrMinusOne())
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun `cursorPositionOrMinusOne - before Android 12 gives -1 without asking`() {
+        val ic = mock<InputConnection>()
+
+        // En API 30 la interfaz no tiene getSurroundingText: llamarlo lanzaría
+        // NoSuchMethodError y este test fallaría.
+        assertEquals(-1, ic.cursorPositionOrMinusOne())
     }
 }

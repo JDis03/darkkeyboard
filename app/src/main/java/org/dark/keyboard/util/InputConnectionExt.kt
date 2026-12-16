@@ -43,3 +43,26 @@ fun InputConnection.finishAutocorrect(autocorrect: AutocorrectEngine) {
     autocorrect.onFinishComposing()
     finishComposingText()
 }
+
+/**
+ * Posición absoluta del cursor según el editor, o -1 si no se puede saber.
+ *
+ * Solo en Android 12+ (API 31), con getSurroundingText(0, 0, 0), que informa el
+ * offset absoluto del texto devuelto. Devuelve -1 si hay texto seleccionado, si
+ * el editor no conoce el offset o en versiones anteriores. No usar
+ * getTextBeforeCursor(n).length para esto: se recorta a n caracteres.
+ */
+fun InputConnection.cursorPositionOrMinusOne(): Int {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        val surrounding = try {
+            getSurroundingText(0, 0, 0)
+        } catch (e: RuntimeException) {
+            null
+        } ?: return -1
+        val offset = surrounding.offset
+        val start = surrounding.selectionStart
+        if (offset < 0 || start < 0 || start != surrounding.selectionEnd) return -1
+        return offset + start
+    }
+    return -1
+}

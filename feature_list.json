@@ -1,6 +1,14 @@
 {
   "features": [
     {
+      "id": "fix-autocorrect-undo-position",
+      "name": "Fix: deshacer de autocorrección y posición de la corrección",
+      "description": "La corrección del espacio calculaba la posición absoluta con getTextBeforeCursor(1000).length, que se recorta a 1000 caracteres, y en textos largos replaceText (API 34+) corregía otro tramo. El deshacer (backspace tras corregir) no se cancelaba al mover el cursor, usar flechas, cambiar de campo, tocar una sugerencia o escribir puntuación, y reemplazaba texto ajeno con posiciones calculadas. Ahora AutocorrectCommitter corrige y deshace con operaciones relativas al cursor dentro de un batch edit, verificando antes el texto; AutocorrectUndoWindow cierra la ventana ante cualquier otra tecla o movimiento del cursor; el cursor esperado se lleva por deltas y se toma de getSurroundingText en API 31+. También: backspace sobre una sola letra en composición ya no necesita dos pulsaciones.",
+      "dependencies": [],
+      "status": "in-progress",
+      "evidence": "Pendiente ./init.sh: escrito sin Android SDK, sin compilar ni ejecutar tests. Tests nuevos: AutocorrectUndoWindowTest, AutocorrectCommitterTest (BaseInputConnection real, incluye texto de 1600 caracteres), InputConnectionExtTest (cursorPositionOrMinusOne)."
+    },
+    {
       "id": "feat-inline-autofill",
       "name": "Soporte de sugerencias en línea para autofill (Bitwarden / Android 11+)",
       "description": "TODO 1214. Declarar supportsInlineSuggestions en method.xml. Implementar controlador InlineAutofillController que crea solicitudes con tamaño 36dp y tema oscuro, e infla las InlineContentView en un contenedor horizontal deslizable sobre la barra de sugerencias. Ocultar y restaurar la barra normal al teclear o cambiar de campo. Guardas de versión API 30+ con fallback seguro en Android 5-10.",
