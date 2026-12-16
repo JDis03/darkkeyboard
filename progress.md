@@ -1,3 +1,63 @@
+## 2026-11-03 12:30 — DarkKeyboard
+**Summary**: Corregido el crash en navegadores y apps cliente (commit dae446d): al crear el estilo con Icon.createWithBitmap, Android usaba ashmem file descriptors en el parcel, lo que hacía que al disparar la autenticación de Bitwarden, Parcel.appendFrom en la app cliente lanzara 'Not allowed to write file descriptors here'. Se sustituyó por Icon.createWithResource(R.drawable.autofill_inline_chip_bg), se añadió invalidación de sesión para respuestas asíncronas tardías, y se verificó con 352 pruebas unitarias (incluyendo parcel.hasFileDescriptors() == false). Instalado y verificado en Xiaomi 25069PTEBG.
+**Verified**: ./init.sh BUILD SUCCESSFUL: 352/352 tests unitarios pasando en debug y release. Prueba unitaria específica verificó que parcel.hasFileDescriptors() es false en el Bundle de presentación. :app:assembleDebug y apksigner verify OK (SHA-256: 436a4412613027f482566d9fd37e1b129a659368ae29ce9d65d5ac8fcdd02a82). Instalado con éxito en Xiaomi 25069PTEBG vía adb streamed install.
+**Completed**: none
+---
+## 2026-11-03 11:53 — DarkKeyboard
+**Summary**: Implementada la integración de sugerencias en línea para Autofill (Bitwarden / Android 11+) en commit 1999523. Arquitectura basada en ingeniería inversa de Gboard 18 con REA: android:supportsInlineSuggestions='true' en method.xml, controlador aislado InlineAutofillController (API 30+ con fallback seguro para Android 5-10), FrameLayout de 36dp en keyboard_view.xml con HorizontalScrollView deslizable y chip inflados con isFocusable=false para no robar foco. Transición fluida entre palabras normales y credenciales. Verificado con 350 tests unitarios e instalado exitosamente en Xiaomi 25069PTEBG (dumpsys confirma mInlineSuggestionsEnabled=true).
+**Verified**: ./init.sh BUILD SUCCESSFUL: 350/350 tests unitarios pasando en debug y release (344 baseline + 6 pruebas nuevas en InlineAutofillControllerTest). :app:assembleDebug y apksigner verify OK (SHA-256: 961e70897a790655e9c03b804a8bf971c3537dc68c281533815191cbe8a13ef5). Instalado en Xiaomi 25069PTEBG vía adb (127.0.0.1:15555): hash verificado, dumpsys input_method confirma mInlineSuggestionsEnabled=true para DarkIME2.
+**Completed**: none
+---
+## 2026-11-03 07:31 — DarkKeyboard
+**Summary**: Auditoría de compatibilidad autofill/Bitwarden, solo lectura, sin cambios de código. Hallazgo: DarkIME2 no soporta sugerencias en línea de autofill (Android11+): sin onCreateInlineSuggestionsRequest/onInlineSuggestionsResponse ni supportsInlineSuggestions en method.xml. Confirmado en Xiaomi Android16: mInlineSuggestionsEnabled=false para DarkIME2 frente a true en Gboard y SwiftKey; Bitwarden es el autofill_service activo con inline habilitado. Registrado TODO con el diseño de implementación.
+**Verified**: Solo lectura. grep del código: cero referencias a inline/autofill. Leídos method.xml, AndroidManifest, keyboard_view.xml y SuggestionBarView. Documentación oficial developer.android.com/identity/autofill/ime-autofill consultada. En el dispositivo vía adb: API36, autofill_service=com.x8bit.bitwarden, dumpsys autofill Inline Suggestions Enabled=true para Bitwarden, dumpsys input_method mInlineSuggestionsEnabled=false para DarkIME2. NO probado visualmente si Bitwarden aparece como menú flotante o no en un campo real; no se ejecutó init.sh ni se modificó código.
+**Completed**: none
+---
+## 2026-11-02 14:29 — DarkKeyboard
+**Summary**: Instalado APK debug commit7fe500d (logging fuera del hilo de pulsaciones y sin contenido de teclas/candidatos) en Xiaomi25069PTEBG ADB127.0.0.1:15555 mediante actualización install --user0 -r --no-incremental, sin borrar datos ni ajustes. Verificado base.apk remoto SHA256 exacto e2d98fe4a3c69eadc97a97a879870cd109ec3eef91a605292613cb35c6443154 y DarkIME2 sigue predeterminado. No cambios de código ni lectura de logs de usuario.
+**Verified**: ./init.sh BUILD SUCCESSFUL 53tasksUP-TO-DATE. Firma APK verificada antes de instalar; hash coincide con artefacto de sesión previa7fe500d. adbgetprop modelo25069PTEBG; installSuccess; dumpsyspackage lastUpdateTime2026-11-02 14:29:41; hashremoto=localesperado; default_input_method org.dark.keyboard/.DarkIME2. No benchmark físico ni prueba manual de typing.
+**Completed**: none
+---
+## 2026-11-02 13:51 — DarkKeyboard
+**Summary**: Implementado solo TODO1170 fix-nonblocking-private-logging en commit7fe500d. Eliminados logs de tecla/hit-test/Tab y palabras candidatasT5, también contenido XML/labels de parser. FileLoggingTree conworkerúnico,cola128descartable,mensajes4096,rotación/flush/close fuera productor yepochprivacidad para invalidar pendientes. ClearRequestedatómico fuera cola evita perder borrado bajo saturación. DiagnosticLogging instalaambossinks solodebuggable FLAG_DEBUGGABLE,mínimoINFO,bloqueosensibleparaLogcatydisco,uprootpropio aldestruir,closeidempotente. Migrados8testslegacy síncronos y añadidas pruebas producer/writerbloqueado,saturación4productores,clear,drain,rotación,fallos,tag/excepciónuna vez,trees/recreaciones,customXMLsentinel ytouchsinlogsALLlevels. No cambiospopups/multitouch/learning ni actualizaciones toolchain. Sininstalar, dispositivo sigue3398217; sinleerlogspersonales ni purgahistóricaautomática. Preservados cambiospreexistentesprogress/docsGboard/archive fuera commit. Siguiente prioridad popup composing TODO1171.
+**Verified**: ./init.sh BUILD SUCCESSFUL final344/344debug y344/344release,0fallos/errores/skips; neto+26 trasmigrar8testslegacy. :app:assembleDebug BUILD SUCCESSFUL; apksignerverifyOK SHA256e2d98fe4a3c69eadc97a97a879870cd109ec3eef91a605292613cb35c6443154. gitdiff--checklimpio. Revisiónindependiente detectó2findings (labelsparser yClearpierdencola),corregidosyconfirmados sinbloqueantes. IntentoassembleReleasefalló147erroresResAuto/NamespaceTypoXMLpreexistentes(confirmadogitshowHEAD,sincambiosres),TODOseparadoregistrado;sindesactivarlint. No benchmarkfísico niinstalación;noafirmarlatenciamedida. Commit7fe500d10archivosscope,preexistingdirtypreservado.
+**Completed**: REVIEW P1 keylogging residual: SimpleKeyboardView.kt:573,588,603 emite label/code de teclas; DarkIME2.kt:138-144 instala fichero y Logcat también en release. sensitiveModeActive solo bloquea disco, no Logcat. Retirar contenido en origen de todos los logs; para fluidez eliminar write/flush síncrono por mensaje de util/FileLoggingTree.kt:131-135. Sin leer logs reales del usuario.
+---
+## 2026-11-01 03:17 — DarkKeyboard
+**Summary**: Instalado con éxito el APK debug del commit 3398217 (privacidad de aprendizaje por sesión de editor) en Xiaomi 25069PTEBG vía ADB 127.0.0.1:15555. Verificado SHA-256 remoto vs local (29c5ce1662e6ac5e406d0a14096bd3165e6f6270e068bff5fc72f9bfda4f6f94) y confirmada selección activa de DarkIME2.
+**Verified**: adb install --user 0 -r retornó Success. dumpsys package reporta lastUpdateTime 2026-11-01 03:14:56. sha256sum del base.apk instalado coincide exactamente con el build local. settings get secure default_input_method confirma org.dark.keyboard/.DarkIME2. ./init.sh pasó con 53 tareas UP-TO-DATE.
+**Completed**: none
+---
+## 2026-11-01 03:12 — DarkKeyboard
+**Summary**: Implementado solo TODO1169 / feature fix-private-input-learning, commit3398217. Política fail-closed por editor y handle capturado antes de operaciones IC: no aprendizaje de passwords/visible/web/PIN, noTEXT/null, restricciones de texto, terminal detectado y NO_PERSONALIZED_LEARNING. Protegidas lectura para aprendizaje, mutación de los3motores y trabajos IO con token original revocable. Cierra reentrancia tanto antes como durante lectura; conservaedición/sugerencias normales, Discord/Docs y todo historialprevio. Testsde snapshotsIC sinlecturasIO, atomicidad2hilos, normal→normal/cambio privado→permitido, comparaciónexactaUF/BG yrecarga. No cambioslogging/edición/multitoque ni borrado datos. NuevoAPK compilado, firmado y NO instalado: Xiaomi aún tiene3aa69d5. Cambios preexistentesprogress/docs/archive preservados fuera decommit. Riesgosrestantesreview1170-1176pendientes, metadatosdeapp no detectansecretosdeclaradoscomotextonormal.
+**Verified**: ./init.sh BUILD SUCCESSFUL final, tests realmente ejecutados318/318 debug y318/318 release,0 errores/fallos/skips (259previos+59nuevos). Primerborrador tuvo4fallosreentrantes/46, corregidos; añadidoregresiónwiringP1bajoICmock. Revisiónindependientefinal sinbloqueantes en1169. :app:assembleDebug BUILD SUCCESSFUL; apksigner verify OK; SHA256APK29c5ce1662e6ac5e406d0a14096bd3165e6f6270e068bff5fc72f9bfda4f6f94; gitdiff--check limpio. Commit3398217solo11archivosscope; sincontactartelefono.
+**Completed**: REVIEW P1 privacidad: DarkIME2.kt:683-688 llama learnFromCurrentText (986-990) también en campos sensibles; DictSuggestionEngine.kt:217-226 aprende tokens alfabéticos sin política de editor y 288-307 persiste. Bloquear aprendizaje por perfil/IME_FLAG_NO_PERSONALIZED_LEARNING en todas sus entradas y pasar autorización explícita al engine. Test contraseña alfabética+Enter nunca reaparece ni persiste.
+---
+## 2026-11-01 02:44 — DarkKeyboard
+**Summary**: Code review de mejoras sobre HEAD3aa69d5, solo lectura de fuente activa y revisión independiente. P1 confirmados por flujo: Enter aprende texto sensible (DarkIME2:986-990 + DictSuggestionEngine:217-226/288-307), keylogging residual label/code en SimpleKeyboardView:573/588/603 alcanza Logcat y fichero (guard sensible solo fichero), popup onText:443 puede reemplazar composing completo, undo de autocorrect:483-500 no invalidado al cambiar editor/cursor/puntuación, cursor absoluto calculado desde snapshot truncado627-630/814 edita rango equivocado. P2 nuevos del fixmultitoque: Delete pendiente excluido de rollover507 borra letra de sustitución al UP inverso; repeat649 emite antes de resolver Ctrl/Shift anteriores. Otros P2: cachéautocorrect lowercased retorna antes deguardas sinidioma; SuggestionBar guarda índice y puede insertar otra palabra si lista cambia DOWN/UP. Añadidos8TODOs (dos bugsrepeat agrupados). Riesgos fluidez: logger flush síncrono y distancia en Main al espacio; no métricasruntime. Revisiónengine además detecta frecuencias corpus mal escaladas y tokenizadorSentencePiece con espaciosUNK, diferidos frente a privacidad/integridad. No cambios de código ni instalaciones/capturas/lectura datos del teléfono.
+**Verified**: ./init.sh BUILD SUCCESSFUL al inicio y cierre, 53 tareas UP-TO-DATE; suite previa259/259 por variante. git diff --quiet -- app/src feature_list.json confirma no cambios; git diff --check limpio. Simulación de aritmética en host: cursor1500/token7 calcula993..1000 en vez1493..1500 y conserva tokenoriginal; simulación índicebarra cambia hola->hora entreDOWN/UP. Framework BaseInputConnection fuenteSDK36.1 confirma commitText reemplaza composing y replaceText usa offsets absolutos. CasosUI/contraseñas derivados de fuente, no reproducidos en teléfono; no nuevos tests ni benchmarks en revisión.
+**Completed**: none
+---
+## 2026-11-01 02:34 — DarkKeyboard
+**Summary**: Instalado por petición del usuario el APK debug del commit 3aa69d5 en Xiaomi25069PTEBG Android16/API36 arm64 mediante ADB127.0.0.1:15555, usuarioAndroid0. Usado SDK platform-tools37 con install --user0 -r --no-incremental para conservar datos, sin uninstall/reset ni cambios a IME. La llamada install agotó120s sin salida; NO se repitió. Comprobación posterior muestra lastUpdateTime2026-11-01 02:32:05 y SHA256 del base.apk instalado idéntico al local, prueba de instalación completada. DarkKeyboard sigue seleccionado (org.dark.keyboard/.DarkIME2). No se ejecutaron pruebas de escritura ni se capturó pantalla/contenido. Sin cambios de fuente/config del teclado.
+**Verified**: ./init.sh BUILD SUCCESSFUL, tareas cacheadas (suite previamente259/259 por variante); gitHEAD3aa69d5. adbconnect correcto; getprop confirma Xiaomi25069PTEBG/API36/arm64. AAPT APKorg.dark.keyboard v1.2.0 code120. dumpsys confirma instalación actualizada; SHA256 remoto ylocal da89819dec1cc67d970ddb6c66865b2ca0ea3c81f2e6c4a53232cd5999303be1 coinciden. default_input_method antes/después org.dark.keyboard/.DarkIME2. No installretry después deltimeout.
+**Completed**: none
+---
+## 2026-11-01 02:23 — DarkKeyboard
+**Summary**: Aplicada únicamente la mejora fix-two-thumb-rollover y registrada done: SimpleKeyboardView sigue cada pointerId, mantiene orden de contacto ante UP inverso sin duplicados, callbacks repeat/long-press por dedo y popup con propietario. Cancela gestos al cambiar layout/desmontar; respeta FLAG_CANCELED individual y protege setKeyboard reentrante. Añadidos 22 escenarios Robolectric en API21 y33 (44 ejecuciones). Commit 3aa69d5. APK debug generado sin instalar en teléfono. Logging, ML y toolchain quedan fuera del cambio. Se respondió consulta sobre kotlin-patterns tras revisar SKILL.md y docs CLI: útil como guía, no instalada. Se conservaron progress.md modificado y documento GBOARD18 sin seguimiento preexistentes; no incluidos en commit. Pendiente validación física de dos pulgares y mediciones de fluidez en Xiaomi; movimiento real de popup con offset/opción2 no tiene test dedicado.
+**Verified**: Baseline ./init.sh OK. Reproducción inicial: 12/14 tests táctiles fallaban antes del fix. Verificación final ./init.sh BUILD SUCCESSFUL: 259/259 tests en debug y259/259 en release, 0 errores/fallos/skips; 44 ejecuciones nuevas por variante. ./gradlew :app:assembleDebug BUILD SUCCESSFUL; git diff --check limpio. Revisión independiente sin bloqueantes tras añadir FLAG_CANCELED y tests reentrantes. Commit3aa69d5 solo source/test/feature_list; cambios preexistentes preservados.
+**Completed**: none
+---
+## 2026-11-01 02:10 — DarkKeyboard
+**Summary**: Instalado y configurado JADX headless 0.7.1 para REA con checksum oficial, backup y validación real MCP sobre APK Gboard18. Auditado Android Studio Panda4/JBR21/SDK y herramientas de perfilado. Analizadas prioridades de fluidez: pérdida de pulsaciones multi-pointer, logging síncrono, autocorrect main y coste neural. Sin cambios al código ni actualizaciones del toolchain; documento GBOARD18 preexistente sin tocar.
+**Verified**: ./init.sh BUILD SUCCESSFUL (53 tareas UP-TO-DATE); reportes debug y release 215 tests cada uno, 0 errores/fallos (cacheados); git diff --check limpio; SHA256 JAR oficial OK; comparación JSON demuestra único cambio REA_JADX_MCP_JAR; opencode mcp list rea connected; inspect_android_package y inspect_android_method exitosos; no dispositivo/IDE UI ejecutado.
+**Completed**: none
+---
+## 2026-09-21 16:33 — DarkKeyboard
+**Summary**: Corregido Ctrl+1 que solo insertaba 1. Causa confirmada: en DarkIME2 la rama ctrl||alt solo convertia letras y espacio a KeyEvent; los digitos caian en commitText(), que inserta texto literal y descarta modificadores. Extraido ModifiedKeyCodeMapper.fromAscii para mapear a-z, espacio y 0-9 a los keycodes Android correspondientes; sendModifiedKeyDownUp existente ya envia Ctrl down/up + META_CTRL, asi que Ctrl+1 ahora se despacha como atajo real. Agregadas 4 pruebas puras para digitos, letras, espacio y puntuacion no soportada. Intento de documentacion actual: Context7 no encontro Android framework core y developer.android.com timeout; comportamiento confirmado por el KeyEvent de letras ya usado en el mismo handler. Commit 7449e3e.
+**Verified**: ./init.sh BUILD SUCCESSFUL; 215/215 tests pasan (211 previos + 4 nuevos), 0 fallos/errores; git diff --check limpio; working tree limpio post-commit
+**Completed**: none
+---
 ## 2026-09-19 16:19 — DarkKeyboard
 **Summary**: Arreglado el bug reportado de "la sugerencia se pone aparte de lo ya escrito". Investigando resultaron ser tres defectos con el mismo sintoma: (A) causa raiz, updateSuggestions() no tenia rama else, asi que con 0 resultados la barra quedaba mostrando sugerencias del estado anterior -- se destapa al apretar espacio porque la prediccion de proxima palabra viene vacia para usuarios nuevos; (B) Enter no limpiaba la barra y la deteccion de palabra parcial solo miraba endsWith(" ") + trimEnd(), comiendose el \n y parte de la palabra anterior; (C) ventana de carrera async. Fix: barra sincronizada siempre incluido vacio, limpieza en Enter, deteccion extraida a SuggestionTarget.partialWordBefore (funcion pura, elimina la duplicacion con criterios distintos que originaba el bug) y guard de obsolescencia asimetrico. Detecte y corregi un problema de diseno en mi propia primera version del guard: la igualdad estricta producia taps muertos legitimos, lo restringi a la unica direccion destructiva. Sobre Gboard: no pude extraer su politica de commit de candidatos del APK decompilado (ofuscado, solo plumbing de InputConnection) y lo deje explicitamente como no verificado en vez de inventarlo. Commit ebef68c.
 **Verified**: ./init.sh BUILD SUCCESSFUL; 211/211 tests pasan (197 previos + 14 nuevos en SuggestionTargetTest), 0 fallos, 0 errores; diff y mensaje del commit verificados post-commit con git show --stat y git log; working tree limpio
@@ -91,103 +151,3 @@
 **Summary**: Ajustes de layout PC Compact (kbd_compact.xml): R4 - eliminado △, ⇧ y ↵ ensanchados a 15%, letras z-m a 10% explícito. R5 - eliminado ?123, . movido entre Ctrl y Space (8%), △ agregado entre ▽ y ▷ (10%). Totales 100% en ambas filas.
 **Verified**: Revisión visual del XML aplicado correctamente
 **Completed**: none
----
----
-## 2026-07-24 09:06 — DarkKeyboard
-**Summary**: Multiple-session work. Fixed punctuation bug (composingWord preservation order verified against Gboard decompiled source). Fixed terminal suggestions bug (inputType=0 detection per Gboard kul.java). Added JaCoCo coverage pipeline (Gradle 8.14 → 8.14.5 upgrade fixed gradle/gradle#33389). Extracted PunctuationHandler from 420-line handleKey, added 6 new tests with MockInputConnection. Verified 172/172 tests passing, clean build reproducible, APK generated (44MB). Robolectric coverage shows 0% — documented as known limitation.
-**Verified**: ./gradlew clean (BUILD SUCCESSFUL 0.5s), ./gradlew assembleDebug createDebugUnitTestCoverageReport (BUILD SUCCESSFUL 10.97s), 172 tests pass 0 failures, APK 44M generated
-**Completed**: none
----
----
-## 2026-07-15 06:27 — DarkKeyboard
-**Summary**: Final clean-build cycle verifying Gradle 8.14.5 + AGP 8.5.0 JaCoCo coverage pipeline works from scratch. Extracted PunctuationHandler from inline 420-line handleKey, added 6 new tests (172 total, 0 failures). JaCoCo HTML report generated. Robolectric reports 0% due to classloader limitation — documented honestly.
-**Verified**: ./gradlew clean assembleDebug createDebugUnitTestCoverageReport (BUILD SUCCESSFUL, 10.97s); 172 tests pass; APK 44MB; coverage HTML at app/build/reports/coverage/test/debug/index.html
-**Completed**: H0 (JaCoCo tooling via Gradle 8.14.5 — gradle/gradle#33389 fix), H1 (InputConnectionExtTest), H3/H4 (PunctuationHandlerTest with Mock InputConnection), H5 (PunctuationHandler extraction), H7 (DRY migration to finishAutocorrect extension)
----
-## 2026-07-15 05:44 — DarkKeyboard
-**Summary**: Fixed terminal suggestions bug by analyzing Gboard source. Discovered terminals send inputType=0 (TYPE_NULL). Gboard blocks suggestions when inputType class is not TYPE_CLASS_TEXT. Added check for inputType=0 before other checks. This fixes terminal detection without needing package name. Clean build successful. All tests passing.
-**Verified**: ./gradlew test (BUILD SUCCESSFUL), ./gradlew clean assembleDebug (BUILD SUCCESSFUL)
-**Completed**: none
----
----
-## 2026-07-15 02:56 — DarkKeyboard
-**Summary**: Analyzed Gboard decompiled source to understand terminal suggestion behavior. Discovered Gboard ignores TYPE_TEXT_FLAG_NO_SUGGESTIONS in most apps (whitelist strategy). Adopted same approach: only respect flag in Search/Launcher, show suggestions in terminal like Gboard does. Updated tests. All 162 tests passing. This explains why Gboard shows suggestions in Termux while we didn't.
-**Verified**: ./gradlew test (BUILD SUCCESSFUL, 162 tests passed)
-**Completed**: none
----
----
-## 2026-07-15 02:32 — DarkKeyboard
-**Summary**: Fixed two bugs: (1) Punctuation bug - composingWord disappeared when typing symbol (reordered to get composingWord before onFinishComposing). Verified against Gboard decompiled source. (2) Terminal suggestions bug - suggestions appeared in terminal causing text corruption when selected. Added profile.useSuggestions check in updateSuggestions(). All 161 tests passing. Ready for device testing.
-**Verified**: ./init.sh (BUILD SUCCESSFUL, 161 tests passed)
-**Completed**: none
----
----
-## 2026-06-23 11:11 — DarkKeyboard
-**Summary**: Fixed critical punctuation bug where composingWord disappeared when typing symbol. Root cause: onFinishComposing() was called before getComposing(). Reordered to get composingWord first, then finishComposingText(), then onFinishComposing(). Verified against Gboard decompiled source (v15.9.1) - confirms finishComposingText() before commitText() pattern. Added test case. All 161 tests passing.
-**Verified**: ./init.sh (BUILD SUCCESSFUL, 161 tests passed)
-**Completed**: none
----
----
-## 2026-06-20 13:49 — DarkKeyboard
-**Summary**: Released v1.2.0 with neural autocorrect and multi-language support. Merged feature/typing-improvements to main, updated README with ML features, improved .gitignore, created GitHub release with APK. Fixed WebView composing bug and punctuation handling. Ready for v1.3.0 development (smart typing features).
-**Verified**: git status (clean), git push (successful), gh release create (v1.2.0 published)
-**Completed**: Group 7: Write integration tests
----
----
-## 2026-06-18 23:28 — DarkKeyboard
-**Summary**: Implemented suggestion-driven autocorrect feature for DarkKeyboard. Created AutoCorrectionCandidate data model, AutocorrectGuards safety utility, and confidence scoring in DictSuggestionEngine. Wired new autocorrect logic into DarkIME2 with undo support and session-based rejection memory. Added aggressiveness settings (conservative/balanced/aggressive). Deprecated old hint-based autocorrect. All existing tests pass, build successful.
-**Verified**: ./gradlew testDebugUnitTest (all tests pass), ./gradlew assembleDebug (build successful)
-**Completed**: none
----
----
-# Session Progress Log
-
-## Current State
-
-**Last Updated:** YYYY-MM-DD HH:MM
-**Session ID:** [optional]
-**Active Feature:** [feat-XXX - Feature Name]
-
-## Status
-
-### What's Done
-
-- [x] [Completed item 1]
-- [x] [Completed item 2]
-
-### What's In Progress
-
-- [ ] [Current work item]
-  - Details: [specific task]
-  - Blockers: [if any]
-
-### What's Next
-
-1. [Next action item]
-2. [Following action item]
-
-## Blockers / Risks
-
-- [ ] [Blocker 1]: [description, impact]
-- [ ] [Risk 1]: [description, mitigation]
-
-## Decisions Made
-
-- **[Decision 1]**: [description]
-  - Context: [why this decision was made]
-  - Alternatives considered: [what else was discussed]
-
-## Files Modified This Session
-
-- `path/to/file1.ts` - [brief description of change]
-- `path/to/file2.ts` - [brief description of change]
-
-## Evidence of Completion
-
-- [ ] Tests pass: `[command and output]`
-- [ ] Type check clean: `[command and output]`
-- [ ] Manual verification: `[what was tested]`
-
-## Notes for Next Session
-
-[Free-form notes that will help the next session pick up context]

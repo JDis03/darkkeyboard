@@ -1,0 +1,99 @@
+---
+# Session Progress Log
+
+## Current State
+
+**Last Updated:** YYYY-MM-DD HH:MM
+**Session ID:** [optional]
+**Active Feature:** [feat-XXX - Feature Name]
+
+## Status
+
+### What's Done
+
+- [x] [Completed item 1]
+- [x] [Completed item 2]
+
+### What's In Progress
+
+- [ ] [Current work item]
+  - Details: [specific task]
+  - Blockers: [if any]
+
+### What's Next
+
+1. [Next action item]
+2. [Following action item]
+
+## Blockers / Risks
+
+- [ ] [Blocker 1]: [description, impact]
+- [ ] [Risk 1]: [description, mitigation]
+
+## Decisions Made
+
+- **[Decision 1]**: [description]
+  - Context: [why this decision was made]
+  - Alternatives considered: [what else was discussed]
+
+## Files Modified This Session
+
+- `path/to/file1.ts` - [brief description of change]
+- `path/to/file2.ts` - [brief description of change]
+
+## Evidence of Completion
+
+- [ ] Tests pass: `[command and output]`
+- [ ] Type check clean: `[command and output]`
+- [ ] Manual verification: `[what was tested]`
+
+## Notes for Next Session
+
+[Free-form notes that will help the next session pick up context]
+---
+---
+## 2026-06-18 23:28 — DarkKeyboard
+**Summary**: Implemented suggestion-driven autocorrect feature for DarkKeyboard. Created AutoCorrectionCandidate data model, AutocorrectGuards safety utility, and confidence scoring in DictSuggestionEngine. Wired new autocorrect logic into DarkIME2 with undo support and session-based rejection memory. Added aggressiveness settings (conservative/balanced/aggressive). Deprecated old hint-based autocorrect. All existing tests pass, build successful.
+**Verified**: ./gradlew testDebugUnitTest (all tests pass), ./gradlew assembleDebug (build successful)
+**Completed**: none
+---
+---
+## 2026-06-20 13:49 — DarkKeyboard
+**Summary**: Released v1.2.0 with neural autocorrect and multi-language support. Merged feature/typing-improvements to main, updated README with ML features, improved .gitignore, created GitHub release with APK. Fixed WebView composing bug and punctuation handling. Ready for v1.3.0 development (smart typing features).
+**Verified**: git status (clean), git push (successful), gh release create (v1.2.0 published)
+**Completed**: Group 7: Write integration tests
+---
+---
+## 2026-06-23 11:11 — DarkKeyboard
+**Summary**: Fixed critical punctuation bug where composingWord disappeared when typing symbol. Root cause: onFinishComposing() was called before getComposing(). Reordered to get composingWord first, then finishComposingText(), then onFinishComposing(). Verified against Gboard decompiled source (v15.9.1) - confirms finishComposingText() before commitText() pattern. Added test case. All 161 tests passing.
+**Verified**: ./init.sh (BUILD SUCCESSFUL, 161 tests passed)
+**Completed**: none
+---
+---
+## 2026-07-15 02:32 — DarkKeyboard
+**Summary**: Fixed two bugs: (1) Punctuation bug - composingWord disappeared when typing symbol (reordered to get composingWord before onFinishComposing). Verified against Gboard decompiled source. (2) Terminal suggestions bug - suggestions appeared in terminal causing text corruption when selected. Added profile.useSuggestions check in updateSuggestions(). All 161 tests passing. Ready for device testing.
+**Verified**: ./init.sh (BUILD SUCCESSFUL, 161 tests passed)
+**Completed**: none
+---
+---
+## 2026-07-15 02:56 — DarkKeyboard
+**Summary**: Analyzed Gboard decompiled source to understand terminal suggestion behavior. Discovered Gboard ignores TYPE_TEXT_FLAG_NO_SUGGESTIONS in most apps (whitelist strategy). Adopted same approach: only respect flag in Search/Launcher, show suggestions in terminal like Gboard does. Updated tests. All 162 tests passing. This explains why Gboard shows suggestions in Termux while we didn't.
+**Verified**: ./gradlew test (BUILD SUCCESSFUL, 162 tests passed)
+**Completed**: none
+---
+## 2026-07-15 05:44 — DarkKeyboard
+**Summary**: Fixed terminal suggestions bug by analyzing Gboard source. Discovered terminals send inputType=0 (TYPE_NULL). Gboard blocks suggestions when inputType class is not TYPE_CLASS_TEXT. Added check for inputType=0 before other checks. This fixes terminal detection without needing package name. Clean build successful. All tests passing.
+**Verified**: ./gradlew test (BUILD SUCCESSFUL), ./gradlew clean assembleDebug (BUILD SUCCESSFUL)
+**Completed**: none
+---
+---
+## 2026-07-15 06:27 — DarkKeyboard
+**Summary**: Final clean-build cycle verifying Gradle 8.14.5 + AGP 8.5.0 JaCoCo coverage pipeline works from scratch. Extracted PunctuationHandler from inline 420-line handleKey, added 6 new tests (172 total, 0 failures). JaCoCo HTML report generated. Robolectric reports 0% due to classloader limitation — documented honestly.
+**Verified**: ./gradlew clean assembleDebug createDebugUnitTestCoverageReport (BUILD SUCCESSFUL, 10.97s); 172 tests pass; APK 44MB; coverage HTML at app/build/reports/coverage/test/debug/index.html
+**Completed**: H0 (JaCoCo tooling via Gradle 8.14.5 — gradle/gradle#33389 fix), H1 (InputConnectionExtTest), H3/H4 (PunctuationHandlerTest with Mock InputConnection), H5 (PunctuationHandler extraction), H7 (DRY migration to finishAutocorrect extension)
+---
+---
+## 2026-07-24 09:06 — DarkKeyboard
+**Summary**: Multiple-session work. Fixed punctuation bug (composingWord preservation order verified against Gboard decompiled source). Fixed terminal suggestions bug (inputType=0 detection per Gboard kul.java). Added JaCoCo coverage pipeline (Gradle 8.14 → 8.14.5 upgrade fixed gradle/gradle#33389). Extracted PunctuationHandler from 420-line handleKey, added 6 new tests with MockInputConnection. Verified 172/172 tests passing, clean build reproducible, APK generated (44MB). Robolectric coverage shows 0% — documented as known limitation.
+**Verified**: ./gradlew clean (BUILD SUCCESSFUL 0.5s), ./gradlew assembleDebug createDebugUnitTestCoverageReport (BUILD SUCCESSFUL 10.97s), 172 tests pass 0 failures, APK 44M generated
+**Completed**: none
