@@ -145,4 +145,15 @@ class AutocorrectUndoWindowTest {
         w.onSelectionUpdate(0, 5, 5, noComposing)
         assertFalse(w.isOpen)
     }
+
+    @Test
+    fun `a composing update after the echo closes the window`() {
+        // Tras el eco ya no llegan avisos atrasados (llegan en orden): un composing
+        // nuevo solo lo pudo crear otro, así que no se puede seguir deshaciendo.
+        val w = openWindow()
+        w.onSelectionUpdate(10, 10, 10, noComposing)
+        assertTrue(w.record!!.confirmed)
+        w.onSelectionUpdate(oldSelStart = 10, newSelStart = 10, newSelEnd = 10, candidatesEnd = 10)
+        assertFalse(w.isOpen)
+    }
 }

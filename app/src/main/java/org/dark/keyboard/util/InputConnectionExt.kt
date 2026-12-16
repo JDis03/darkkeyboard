@@ -45,22 +45,41 @@ fun InputConnection.finishAutocorrect(autocorrect: AutocorrectEngine) {
 }
 
 /**
- * Borra la palabra en composición y termina el composing, en un batch edit.
+ * Backspace sobre la única letra en composición: la borra en vez de confirmarla.
  *
- * Para el backspace sobre la única letra en composición: finishComposingText
- * solo confirmaría la letra en el campo en vez de borrarla.
+ * No da por hecho que el editor conserva la región de composición. Sin ella,
+ * setComposingText("") no borra nada: BaseInputConnection.replaceText reemplaza
+ * entonces la selección vacía. Por eso primero termina el composing y después
+ * borra [letter] con deleteSurroundingText, solo si es exactamente lo que hay
+ * antes del cursor y no hay texto seleccionado.
  *
- * @return el resultado de setComposingText("") (false si el editor la rechazó).
+ * Siempre termina el composing (también en el motor). Si devuelve false no borró
+ * nada y el llamador debe hacer un backspace normal.
  */
-fun InputConnection.deleteComposingAndFinish(autocorrect: AutocorrectEngine): Boolean {
+fun InputConnection.deleteComposingLetter(autocorrect: AutocorrectEngine, letter: String): Boolean {
     beginBatchEdit()
     try {
-        val ok = setComposingText("", 1)
         finishAutocorrect(autocorrect)
-        return ok
+        if (letter.isEmpty() || reportsSelection()) return false
+        if (getTextBeforeCursor(letter.length, 0)?.toString() != letter) return false
+        return deleteSurroundingText(letter.length, 0)
     } finally {
         endBatchEdit()
     }
+}
+
+/**
+ * true si el editor informa texto seleccionado.
+ *
+ * Android 12+: getSurroundingText. Si no responde, getSelectedText, que devuelve
+ * null tanto sin selección como cuando el editor no contesta a tiempo
+ * (RemoteInputConnection espera 2 s y devuelve null). Por eso un false no prueba
+ * que no haya selección: los llamadores comprueban además el texto antes del
+ * cursor, y la ventana de deshacer se cierra con cualquier aviso de selección.
+ */
+fun InputConnection.reportsSelection(): Boolean {
+    if (cursorFromSurroundingText() == CursorInfo.Selection) return true
+    return !getSelectedText(0).isNullOrEmpty()
 }
 
 /**
@@ -68,33 +87,16 @@ fun InputConnection.deleteComposingAndFinish(autocorrect: AutocorrectEngine): Bo
  *
  * Solo en Android 12+ (API 31), con getSurroundingText(0, 0, 0), que informa el
  * offset absoluto del texto devuelto. Devuelve -1 si hay texto seleccionado, si
- * el editor no conoce el offset o en versiones anteriores. No usar
- * getTextBeforeCursor(n).length para esto: se recorta a n caracteres.
+ * el editor no conoce el offset (la implementación por defecto de la interfaz
+ * devuelve -1) o en versiones anteriores.
+ *
+ * No hay alternativa fiable antes de Android 12: getTextBeforeCursor(n) se
+ * recorta a n caracteres y, según su documentación, el editor puede devolver
+ * menos de n "si el rendimiento lo exige", así que su largo no es la posición.
  */
 fun InputConnection.cursorPositionOrMinusOne(): Int = when (val c = cursorFromSurroundingText()) {
     is CursorInfo.At -> c.position
     else -> -1
-}
-
-/**
- * Posición del cursor para seguirlo tras una operación del teclado, o -1.
- *
- * 1. Android 12+: getSurroundingText. Si informa la posición, esa; si informa
- *    una selección, -1 (no hay un cursor único).
- * 2. Si no, getTextBeforeCursor([probeChars]): si devuelve menos de lo pedido
- *    llegó al inicio del texto y su largo es la posición. Con más texto el largo
- *    solo dice que hay al menos [probeChars] caracteres, así que devuelve -1.
- *    En Android < 12 este paso no detecta una selección: no llamarlo tras una
- *    operación que pueda dejar una (las del teclado colapsan el cursor).
- */
-fun InputConnection.cursorPositionOrProbe(probeChars: Int): Int {
-    when (val c = cursorFromSurroundingText()) {
-        is CursorInfo.At -> return c.position
-        CursorInfo.Selection -> return -1
-        CursorInfo.Unknown -> Unit
-    }
-    val before = getTextBeforeCursor(probeChars, 0) ?: return -1
-    return if (before.length < probeChars) before.length else -1
 }
 
 private sealed class CursorInfo {
@@ -113,6 +115,7 @@ private fun InputConnection.cursorFromSurroundingText(): CursorInfo {
         val start = surrounding.selectionStart
         val end = surrounding.selectionEnd
         if (start < 0 || end < 0) return CursorInfo.Unknown
+        // SurroundingText admite la selección invertida (start > end).
         if (start != end) return CursorInfo.Selection
         val offset = surrounding.offset
         if (offset < 0) return CursorInfo.Unknown

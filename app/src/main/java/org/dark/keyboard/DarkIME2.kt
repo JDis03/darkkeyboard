@@ -40,8 +40,7 @@ import android.view.inputmethod.InlineSuggestionsResponse
 import org.dark.keyboard.util.FileLoggingTree
 import org.dark.keyboard.util.DiagnosticLogging
 import org.dark.keyboard.util.cursorPositionOrMinusOne
-import org.dark.keyboard.util.cursorPositionOrProbe
-import org.dark.keyboard.util.deleteComposingAndFinish
+import org.dark.keyboard.util.deleteComposingLetter
 import org.dark.keyboard.util.finishAutocorrect
 import org.dark.keyboard.util.finishAutocorrectIfActive
 import timber.log.Timber
@@ -243,9 +242,6 @@ class DarkIME2 : InputMethodService() {
         private const val KEYCODE_SHIFT = -1
         private const val KEYCODE_ENTER = 10
 
-        // Caracteres que se piden para deducir la posición del cursor en Android < 12.
-        private const val CURSOR_PROBE_CHARS = 100
-
         // Teclas que no cierran la ventana de deshacer de la autocorrección:
         // solo cambian modificadores y no tocan el texto ni el cursor.
         private val UNDO_NEUTRAL_CODES = setOf(
@@ -347,19 +343,25 @@ class DarkIME2 : InputMethodService() {
 
     /**
      * Sincroniza el cursor esperado con el editor después de una operación nuestra:
-     * la posición que informa el editor si se puede saber (ver
-     * [cursorPositionOrProbe]) y, si no, [fallback] (la cuenta por deltas o -1).
+     * la posición que informa el editor si se puede saber (Android 12+, ver
+     * [cursorPositionOrMinusOne]) y, si no, [fallback] (la cuenta por deltas o -1).
      *
      * Solo después de commitText, setComposingText, finishComposingText o
-     * deleteSurroundingText, que el editor aplica en orden antes de responder la
-     * consulta. NO después de sendKeyEvent: la app procesa el KeyEvent de forma
-     * asíncrona y la consulta vería la posición anterior.
+     * deleteSurroundingText. Esas llamadas y la consulta son binder oneway al mismo
+     * objeto, que se entregan en orden (IBinder.FLAG_ONEWAY), y la app las ejecuta en
+     * orden en su hilo (RemoteInputConnectionImpl.dispatch). La documentación de
+     * InputConnection además exige al editor responder de forma consistente con las
+     * últimas ediciones.
+     * NO después de sendKeyEvent: BaseInputConnection.sendKeyEvent lo pasa a
+     * ViewRootImpl.dispatchKeyFromIme, que lo vuelve a encolar con
+     * mHandler.sendMessage; una consulta enviada después se ejecuta antes que la
+     * tecla y vería la posición anterior.
      */
     private inline fun syncExpected(
         ic: android.view.inputmethod.InputConnection,
         fallback: () -> Unit,
     ) {
-        val pos = ic.cursorPositionOrProbe(CURSOR_PROBE_CHARS)
+        val pos = ic.cursorPositionOrMinusOne()
         if (pos >= 0) {
             expectedSelStart = pos
             expectedSelEnd = pos
@@ -630,6 +632,8 @@ class DarkIME2 : InputMethodService() {
                     expectAfterDeleteBackward()
                     updateSuggestions()
                 } else {
+                    // La palabra antes de este backspace, para borrar su única letra.
+                    val composingBeforeBackspace = autocorrect.getComposing()
                     when (val result = autocorrect.onBackspace()) {
                         is AutocorrectEngine.BackspaceResult.UndoCorrection -> {
                             val r = result.record
@@ -687,8 +691,15 @@ class DarkIME2 : InputMethodService() {
                                 // Borrar la única letra en composición. Antes solo se
                                 // llamaba a finishComposingText, que la confirmaba en
                                 // vez de borrarla: hacían falta dos backspaces.
-                                val ok = ic.deleteComposingAndFinish(autocorrect)
-                                syncExpected(ic) { if (ok) advanceExpected(-1) else resetExpected() }
+                                if (ic.deleteComposingLetter(autocorrect, composingBeforeBackspace)) {
+                                    syncExpected(ic) { advanceExpected(-1) }
+                                } else {
+                                    // Lo de antes del cursor no es esa letra (o hay una
+                                    // selección): backspace normal, como en el resto.
+                                    sendSimpleKeyEvent(KeyEvent.KEYCODE_DEL)
+                                    // Sin syncExpected: el KeyEvent es asíncrono.
+                                    expectAfterDeleteBackward()
+                                }
                             } else {
                                 val ok = ic.setComposingText(result.remaining, 1)
                                 if (!ok) {
@@ -748,11 +759,22 @@ class DarkIME2 : InputMethodService() {
                         }
 
                         val delta = candidate.suggestion.length + 1 - composing.length
-                        syncExpected(ic) { advanceExpected(delta) }
+                        // El ancla solo sale del editor (Android 12+). La cuenta por
+                        // deltas es una estimación: si el editor filtra o cambia el
+                        // texto, un ancla errónea podría dejar la ventana abierta tras
+                        // un movimiento del usuario. Sin ancla (-1), la ventana toma
+                        // el primer aviso sin composing.
+                        val anchor = ic.cursorPositionOrMinusOne()
+                        if (anchor >= 0) {
+                            expectedSelStart = anchor
+                            expectedSelEnd = anchor
+                        } else {
+                            advanceExpected(delta)
+                        }
                         undoWindow.open(
                             original = composing,
                             corrected = candidate.suggestion,
-                            anchor = expectedSelStart,
+                            anchor = anchor,
                         )
 
                         learnAcceptedSuggestion(learningAction, candidate.suggestion) {

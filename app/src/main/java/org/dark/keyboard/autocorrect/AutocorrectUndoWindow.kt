@@ -14,14 +14,17 @@ package org.dark.keyboard.autocorrect
  *
  * Sobre la posición del cursor: onUpdateSelection llega de forma asíncrona, así
  * que justo después de corregir pueden llegar todavía avisos atrasados de las
- * letras anteriores. Por eso se distingue:
- * - Un aviso con región de composición (candidatesEnd >= 0) es anterior a la
- *   corrección: la corrección termina el composing y cualquier letra nueva cierra
- *   la ventana antes de que vuelva a haber composing. Se ignora.
- * - Antes del eco de la corrección (cursor en [Record.anchor]), un aviso sin
- *   composing que avanza hacia el ancla es atrasado y se ignora; cualquier otro
- *   cierra.
- * - Después del eco, cualquier movimiento fuera del ancla es del usuario y cierra.
+ * letras anteriores. Los avisos sí llegan en orden: la app los envía con
+ * IInputMethodSession.updateSelection, una interfaz binder oneway, y esas llamadas
+ * al mismo objeto se entregan en el orden en que se hicieron (IBinder.FLAG_ONEWAY).
+ * Por eso se distingue:
+ * - Antes del eco de la corrección (cursor en [Record.anchor]): un aviso con región
+ *   de composición (candidatesEnd >= 0) es atrasado, porque la corrección termina
+ *   el composing, y se ignora. Uno sin composing que avanza hacia el ancla también
+ *   es atrasado y se ignora. Cualquier otro cierra.
+ * - Después del eco ya no puede llegar ningún aviso atrasado: cualquier aviso fuera
+ *   del ancla, o con composing (que solo lo crea otro, porque una letra cierra la
+ *   ventana), cierra.
  * Ante la duda se cierra: perder el deshacer es inocuo, reemplazar texto ajeno no.
  */
 class AutocorrectUndoWindow {
@@ -56,7 +59,10 @@ class AutocorrectUndoWindow {
     /** Llamar con cada onUpdateSelection, antes de cualquier otro filtro. */
     fun onSelectionUpdate(oldSelStart: Int, newSelStart: Int, newSelEnd: Int, candidatesEnd: Int) {
         val r = record ?: return
-        if (candidatesEnd >= 0) return
+        if (candidatesEnd >= 0) {
+            if (r.confirmed) close()
+            return
+        }
         if (newSelStart != newSelEnd) {
             // Con texto seleccionado, backspace debe borrar la selección.
             close()

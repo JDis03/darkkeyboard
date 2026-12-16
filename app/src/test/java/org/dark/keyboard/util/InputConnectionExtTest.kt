@@ -8,6 +8,7 @@ import android.view.inputmethod.SurroundingText
 import org.dark.keyboard.autocorrect.AutocorrectEngine
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,16 +129,18 @@ class InputConnectionExtTest {
         assertEquals(-1, ic.cursorPositionOrMinusOne())
     }
 
-    // ── deleteComposingAndFinish ─────────────────────────────────
+    // ── deleteComposingLetter ────────────────────────────────────
+
+    private fun realIc() = BaseInputConnection(View(ApplicationProvider.getApplicationContext()), true)
 
     @Test
-    fun `deleteComposingAndFinish - single composing letter is deleted, not committed`() {
-        val ic = BaseInputConnection(View(ApplicationProvider.getApplicationContext()), true)
+    fun `deleteComposingLetter - single composing letter is deleted, not committed`() {
+        val ic = realIc()
         ic.commitText("hola ", 1)
         ic.setComposingText("a", 1)
         val engine = createEngineWithComposing("")
 
-        assertTrue(ic.deleteComposingAndFinish(engine))
+        assertTrue(ic.deleteComposingLetter(engine, "a"))
 
         assertEquals("hola ", ic.editable.toString())
         assertEquals(5, Selection.getSelectionStart(ic.editable))
@@ -145,9 +148,44 @@ class InputConnectionExtTest {
     }
 
     @Test
-    fun `deleteComposingAndFinish - finish alone would have kept the letter`() {
-        // Comportamiento anterior: solo finishComposingText confirmaba la letra.
-        val ic = BaseInputConnection(View(ApplicationProvider.getApplicationContext()), true)
+    fun `deleteComposingLetter - works when the editor dropped the composing region`() {
+        // Sin región de composición, setComposingText("") no borra nada: reemplaza
+        // la selección vacía (BaseInputConnection.replaceText).
+        val ic = realIc()
+        ic.commitText("hola a", 1)
+        ic.setComposingText("", 1)
+        assertEquals("hola a", ic.editable.toString())
+
+        assertTrue(ic.deleteComposingLetter(createEngineWithComposing(""), "a"))
+
+        assertEquals("hola ", ic.editable.toString())
+    }
+
+    @Test
+    fun `deleteComposingLetter - different text before the cursor deletes nothing`() {
+        val ic = realIc()
+        ic.commitText("hola b", 1)
+
+        assertFalse(ic.deleteComposingLetter(createEngineWithComposing(""), "a"))
+
+        assertEquals("hola b", ic.editable.toString())
+    }
+
+    @Test
+    fun `deleteComposingLetter - selection deletes nothing`() {
+        val ic = realIc()
+        ic.commitText("hola a", 1)
+        ic.setSelection(5, 6)
+
+        assertFalse(ic.deleteComposingLetter(createEngineWithComposing(""), "a"))
+
+        assertEquals("hola a", ic.editable.toString())
+    }
+
+    @Test
+    fun `finishComposingText alone keeps the letter`() {
+        // Comportamiento anterior al PR: solo finishComposingText confirmaba la letra.
+        val ic = realIc()
         ic.commitText("hola ", 1)
         ic.setComposingText("a", 1)
 
@@ -156,46 +194,39 @@ class InputConnectionExtTest {
         assertEquals("hola a", ic.editable.toString())
     }
 
-    // ── cursorPositionOrProbe ────────────────────────────────────
+    // ── reportsSelection ─────────────────────────────────────────
 
     @Test
-    fun `cursorPositionOrProbe - uses the real position when the editor gives it`() {
+    fun `reportsSelection - selection from surrounding text`() {
         val ic = mock<InputConnection>()
-        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, 1500))
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("abc", 3, 0, -1))
 
-        assertEquals(1500, ic.cursorPositionOrProbe(100))
-        verify(ic, never()).getTextBeforeCursor(100, 0)
+        assertTrue(ic.reportsSelection())
     }
 
     @Test
-    fun `cursorPositionOrProbe - short text gives its length`() {
+    fun `reportsSelection - falls back to getSelectedText`() {
         val ic = mock<InputConnection>()
-        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, -1))
-        whenever(ic.getTextBeforeCursor(100, 0)).thenReturn("hola sale ")
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(null)
+        whenever(ic.getSelectedText(0)).thenReturn("abc")
 
-        assertEquals(10, ic.cursorPositionOrProbe(100))
+        assertTrue(ic.reportsSelection())
     }
 
     @Test
-    fun `cursorPositionOrProbe - text cut at the probe size gives -1`() {
-        // Antes: getTextBeforeCursor(100).length = 100 se tomaba como posición
-        // aunque el cursor estuviera en 1500.
-        val ic = mock<InputConnection>()
-        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, -1))
-        whenever(ic.getTextBeforeCursor(100, 0)).thenReturn("x".repeat(100))
+    fun `reportsSelection - collapsed cursor`() {
+        val ic = realIc()
+        ic.commitText("hola", 1)
 
-        assertEquals(-1, ic.cursorPositionOrProbe(100))
+        assertFalse(ic.reportsSelection())
     }
 
     @Test
-    fun `cursorPositionOrProbe - selection reported by the editor gives -1 without probing`() {
-        // Sin offset pero con selección: el largo de getTextBeforeCursor daría una
-        // posición colapsada falsa.
+    @Config(sdk = [30])
+    fun `reportsSelection - before Android 12 uses getSelectedText only`() {
         val ic = mock<InputConnection>()
-        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("abc", 0, 3, -1))
-        whenever(ic.getTextBeforeCursor(100, 0)).thenReturn("hola ")
+        whenever(ic.getSelectedText(0)).thenReturn("abc")
 
-        assertEquals(-1, ic.cursorPositionOrProbe(100))
-        verify(ic, never()).getTextBeforeCursor(100, 0)
+        assertTrue(ic.reportsSelection())
     }
 }

@@ -155,6 +155,30 @@ class AutocorrectCommitterTest {
         assertEquals("hola sale ", ic.text())
     }
 
+    @Test
+    fun `undo ignores a composing region left before the correction`() {
+        // BaseInputConnection.deleteSurroundingText borra antes del inicio de la
+        // región de composición, no antes del cursor. Sin terminarla primero se
+        // borraba "hola " y se reemplazaba "sale" por "salte".
+        val (ic, record) = correctedEditor()
+        ic.setComposingRegion(5, 9)
+
+        assertTrue(AutocorrectCommitter.undo(ic, record))
+
+        assertEquals("hola salte", ic.text())
+        assertEquals(10, ic.cursor())
+    }
+
+    @Test
+    fun `correction is refused with a selection`() {
+        val ic = editorWith("hola ", "salte")
+        Selection.setSelection(ic.editable, 0, 4)
+
+        assertFalse(AutocorrectCommitter.applyCorrection(ic, "salte", "sale"))
+
+        assertEquals("hola salte", ic.text())
+    }
+
     // ── secuencia de llamadas (mock) ─────────────────────────────────────
 
     @Test
@@ -219,6 +243,7 @@ class AutocorrectCommitterTest {
 
         inOrder(ic) {
             verify(ic).beginBatchEdit()
+            verify(ic).finishComposingText()
             verify(ic).getTextBeforeCursor(5, 0)
             verify(ic).deleteSurroundingText(5, 0)
             verify(ic).commitText(eq("salte"), eq(1))

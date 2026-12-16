@@ -1,6 +1,7 @@
 package org.dark.keyboard.autocorrect
 
 import android.view.inputmethod.InputConnection
+import org.dark.keyboard.util.reportsSelection
 
 /**
  * Aplica y deshace la autocorrección del espacio sobre el InputConnection.
@@ -12,7 +13,14 @@ import android.view.inputmethod.InputConnection
  * replaceText (Android 14+) reemplazaba otro tramo del texto.
  *
  * Antes de borrar nada comprueba que el texto antes del cursor es exactamente el
- * esperado. Si no coincide, no toca el texto y devuelve false.
+ * esperado y que no hay texto seleccionado. Si no, no toca el texto y devuelve false.
+ *
+ * Las lecturas dentro del batch edit ven las escrituras anteriores: la documentación
+ * de InputConnection exige al editor que getTextBeforeCursor sea "consistente con el
+ * resultado de las últimas ediciones", y en Android las llamadas del teclado viajan
+ * como binder oneway al mismo objeto, que se entregan en orden (IBinder.FLAG_ONEWAY).
+ * Aun así el código solo lee antes de escribir, salvo finishComposingText, que no
+ * cambia el texto.
  */
 object AutocorrectCommitter {
 
@@ -27,6 +35,9 @@ object AutocorrectCommitter {
         ic.beginBatchEdit()
         try {
             ic.finishComposingText()
+            // Con texto seleccionado, deleteSurroundingText borraría antes de la
+            // selección y commitText reemplazaría la selección.
+            if (ic.reportsSelection()) return false
             val before = ic.getTextBeforeCursor(composing.length, 0)?.toString()
             if (before != composing) return false
             if (!ic.deleteSurroundingText(composing.length, 0)) return false
@@ -47,9 +58,13 @@ object AutocorrectCommitter {
         val inserted = record.inserted
         ic.beginBatchEdit()
         try {
+            // BaseInputConnection.deleteSurroundingText borra antes del inicio de la
+            // región de composición si existe, no antes del cursor. Terminarla
+            // (no cambia el texto) hace que lo leído y lo borrado sean lo mismo.
+            ic.finishComposingText()
+            if (ic.reportsSelection()) return false
             val before = ic.getTextBeforeCursor(inserted.length, 0)?.toString()
             if (before != inserted) return false
-            if (!ic.getSelectedText(0).isNullOrEmpty()) return false
             if (!ic.deleteSurroundingText(inserted.length, 0)) return false
             ic.commitText(record.original, 1)
             return true
