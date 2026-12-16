@@ -40,6 +40,7 @@ import android.view.inputmethod.InlineSuggestionsResponse
 import org.dark.keyboard.util.FileLoggingTree
 import org.dark.keyboard.util.DiagnosticLogging
 import org.dark.keyboard.util.cursorPositionOrMinusOne
+import org.dark.keyboard.util.deleteComposingAndFinish
 import org.dark.keyboard.util.finishAutocorrect
 import org.dark.keyboard.util.finishAutocorrectIfActive
 import timber.log.Timber
@@ -211,7 +212,10 @@ class DarkIME2 : InputMethodService() {
             expectedSelStart = -1
             expectedSelEnd = -1
         }
-        hasActiveSelection = false
+        // Un campo puede abrir con texto ya seleccionado (barra de direcciones). El
+        // primer onUpdateSelection coincide con lo esperado y sale antes de detectar
+        // la selección, así que se marca aquí.
+        hasActiveSelection = expectedSelStart >= 0 && expectedSelStart != expectedSelEnd
         autocorrect.onEditorChanged(attribute)
         // AppInputProfile gana sobre onEditorChanged — browsers ignoran FLAG_NO_SUGGESTIONS del HTML
         autocorrect.overrideProfile(
@@ -360,7 +364,9 @@ class DarkIME2 : InputMethodService() {
         )
 
         clipboardPopup = ClipboardPopup(this) { text ->
+            undoWindow.close()
             currentInputConnection?.commitText(text, 1)
+            resetExpected()
         }
 
         suggestionBarView?.listener = object : SuggestionBarView.Listener {
@@ -641,10 +647,7 @@ class DarkIME2 : InputMethodService() {
                                 // Borrar la única letra en composición. Antes solo se
                                 // llamaba a finishComposingText, que la confirmaba en
                                 // vez de borrarla: hacían falta dos backspaces.
-                                ic.beginBatchEdit()
-                                val ok = ic.setComposingText("", 1)
-                                ic.finishAutocorrect(autocorrect)
-                                ic.endBatchEdit()
+                                val ok = ic.deleteComposingAndFinish(autocorrect)
                                 if (ok) advanceExpected(-1) else resetExpected()
                             } else {
                                 val ok = ic.setComposingText(result.remaining, 1)
@@ -1109,8 +1112,9 @@ class DarkIME2 : InputMethodService() {
             return
         }
         
-        // Si nuestro expected está entre old y new (update intermedio de Android)
-        val betweenOldAndExpected = 
+        // Si nuestro expected está entre old y new (update intermedio de Android).
+        // Con expected desconocido (-1) no hay nada con qué comparar: sincronizar.
+        val betweenOldAndExpected = expectedSelStart >= 0 && expectedSelEnd >= 0 &&
             (newSelStart - oldSelStart) * (expectedSelStart - newSelStart) >= 0 &&
             (newSelEnd - oldSelEnd) * (expectedSelEnd - newSelEnd) >= 0
         

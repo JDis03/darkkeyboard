@@ -1,9 +1,14 @@
 package org.dark.keyboard.util
 
+import android.text.Selection
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.SurroundingText
 import org.dark.keyboard.autocorrect.AutocorrectEngine
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
@@ -121,5 +126,33 @@ class InputConnectionExtTest {
         // En API 30 la interfaz no tiene getSurroundingText: llamarlo lanzaría
         // NoSuchMethodError y este test fallaría.
         assertEquals(-1, ic.cursorPositionOrMinusOne())
+    }
+
+    // ── deleteComposingAndFinish ─────────────────────────────────
+
+    @Test
+    fun `deleteComposingAndFinish - single composing letter is deleted, not committed`() {
+        val ic = BaseInputConnection(View(ApplicationProvider.getApplicationContext()), true)
+        ic.commitText("hola ", 1)
+        ic.setComposingText("a", 1)
+        val engine = createEngineWithComposing("")
+
+        assertTrue(ic.deleteComposingAndFinish(engine))
+
+        assertEquals("hola ", ic.editable.toString())
+        assertEquals(5, Selection.getSelectionStart(ic.editable))
+        verify(engine, times(1)).onFinishComposing()
+    }
+
+    @Test
+    fun `deleteComposingAndFinish - finish alone would have kept the letter`() {
+        // Comportamiento anterior: solo finishComposingText confirmaba la letra.
+        val ic = BaseInputConnection(View(ApplicationProvider.getApplicationContext()), true)
+        ic.commitText("hola ", 1)
+        ic.setComposingText("a", 1)
+
+        ic.finishComposingText()
+
+        assertEquals("hola a", ic.editable.toString())
     }
 }

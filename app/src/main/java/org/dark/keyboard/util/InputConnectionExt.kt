@@ -45,6 +45,25 @@ fun InputConnection.finishAutocorrect(autocorrect: AutocorrectEngine) {
 }
 
 /**
+ * Borra la palabra en composición y termina el composing, en un batch edit.
+ *
+ * Para el backspace sobre la única letra en composición: finishComposingText
+ * solo confirmaría la letra en el campo en vez de borrarla.
+ *
+ * @return el resultado de setComposingText("") (false si el editor la rechazó).
+ */
+fun InputConnection.deleteComposingAndFinish(autocorrect: AutocorrectEngine): Boolean {
+    beginBatchEdit()
+    try {
+        val ok = setComposingText("", 1)
+        finishAutocorrect(autocorrect)
+        return ok
+    } finally {
+        endBatchEdit()
+    }
+}
+
+/**
  * Posición absoluta del cursor según el editor, o -1 si no se puede saber.
  *
  * Solo en Android 12+ (API 31), con getSurroundingText(0, 0, 0), que informa el
