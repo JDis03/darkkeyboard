@@ -186,4 +186,16 @@ class InputConnectionExtTest {
 
         assertEquals(-1, ic.cursorPositionOrProbe(100))
     }
+
+    @Test
+    fun `cursorPositionOrProbe - selection reported by the editor gives -1 without probing`() {
+        // Sin offset pero con selección: el largo de getTextBeforeCursor daría una
+        // posición colapsada falsa.
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("abc", 0, 3, -1))
+        whenever(ic.getTextBeforeCursor(100, 0)).thenReturn("hola ")
+
+        assertEquals(-1, ic.cursorPositionOrProbe(100))
+        verify(ic, never()).getTextBeforeCursor(100, 0)
+    }
 }

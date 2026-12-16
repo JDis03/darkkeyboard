@@ -349,8 +349,11 @@ class DarkIME2 : InputMethodService() {
      * Sincroniza el cursor esperado con el editor después de una operación nuestra:
      * la posición que informa el editor si se puede saber (ver
      * [cursorPositionOrProbe]) y, si no, [fallback] (la cuenta por deltas o -1).
-     * Las llamadas al InputConnection se procesan en orden, así que la consulta ya
-     * ve el efecto de lo que acabamos de enviar.
+     *
+     * Solo después de commitText, setComposingText, finishComposingText o
+     * deleteSurroundingText, que el editor aplica en orden antes de responder la
+     * consulta. NO después de sendKeyEvent: la app procesa el KeyEvent de forma
+     * asíncrona y la consulta vería la posición anterior.
      */
     private inline fun syncExpected(
         ic: android.view.inputmethod.InputConnection,
@@ -622,7 +625,9 @@ class DarkIME2 : InputMethodService() {
                 } else if (!autocorrect.isEnabled) {
                     // Autocorrect OFF: simple backspace
                     sendSimpleKeyEvent(KeyEvent.KEYCODE_DEL)
-                    syncExpected(ic) { expectAfterDeleteBackward() }
+                    // Sin syncExpected: el KeyEvent se procesa de forma asíncrona en la
+                    // app y una consulta ahora vería la posición previa al borrado.
+                    expectAfterDeleteBackward()
                     updateSuggestions()
                 } else {
                     when (val result = autocorrect.onBackspace()) {
@@ -697,7 +702,8 @@ class DarkIME2 : InputMethodService() {
                         }
                         AutocorrectEngine.BackspaceResult.Normal -> {
                             sendSimpleKeyEvent(KeyEvent.KEYCODE_DEL)
-                            syncExpected(ic) { expectAfterDeleteBackward() }
+                            // Sin syncExpected: el KeyEvent es asíncrono (ver arriba).
+                            expectAfterDeleteBackward()
                         }
                     }
                 }

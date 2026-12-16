@@ -6,7 +6,7 @@
       "description": "La corrección del espacio calculaba la posición absoluta con getTextBeforeCursor(1000).length, que se recorta a 1000 caracteres, y en textos largos replaceText (API 34+) corregía otro tramo. El deshacer (backspace tras corregir) no se cancelaba al mover el cursor, usar flechas, cambiar de campo, tocar una sugerencia o escribir puntuación, y reemplazaba texto ajeno con posiciones calculadas. Ahora AutocorrectCommitter corrige y deshace con operaciones relativas al cursor dentro de un batch edit, verificando antes el texto; AutocorrectUndoWindow cierra la ventana ante cualquier otra tecla o movimiento del cursor; el cursor esperado se lleva por deltas y se toma de getSurroundingText en API 31+. También: backspace sobre una sola letra en composición ya no necesita dos pulsaciones.",
       "dependencies": [],
       "status": "in-progress",
-      "evidence": "Commit 679f15d: ./init.sh del usuario BUILD SUCCESSFUL, 388/388 tests en debug y release (comentario en PR #1). Ajustes de esa revisión (selección inicial, belated update con expected -1, pegar desde el portapapeles, test de backspace de una letra) escritos sin Android SDK: pendiente volver a correr ./init.sh antes de marcar done."
+      "evidence": "./init.sh del usuario: 679f15d 388/388 y 6dfaeb7 393/393 tests en debug y release, BUILD SUCCESSFUL (comentarios en PR #1). Último ajuste (sin syncExpected tras KEYCODE_DEL; cursorPositionOrProbe con selección) escrito sin Android SDK: pendiente ./init.sh antes de marcar done."
     },
     {
       "id": "feat-inline-autofill",

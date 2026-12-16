@@ -71,32 +71,52 @@ fun InputConnection.deleteComposingAndFinish(autocorrect: AutocorrectEngine): Bo
  * el editor no conoce el offset o en versiones anteriores. No usar
  * getTextBeforeCursor(n).length para esto: se recorta a n caracteres.
  */
-fun InputConnection.cursorPositionOrMinusOne(): Int {
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-        val surrounding = try {
-            getSurroundingText(0, 0, 0)
-        } catch (e: RuntimeException) {
-            null
-        } ?: return -1
-        val offset = surrounding.offset
-        val start = surrounding.selectionStart
-        if (offset < 0 || start < 0 || start != surrounding.selectionEnd) return -1
-        return offset + start
-    }
-    return -1
+fun InputConnection.cursorPositionOrMinusOne(): Int = when (val c = cursorFromSurroundingText()) {
+    is CursorInfo.At -> c.position
+    else -> -1
 }
 
 /**
  * Posición del cursor para seguirlo tras una operación del teclado, o -1.
  *
- * 1. [cursorPositionOrMinusOne] (Android 12+, exacta).
+ * 1. Android 12+: getSurroundingText. Si informa la posición, esa; si informa
+ *    una selección, -1 (no hay un cursor único).
  * 2. Si no, getTextBeforeCursor([probeChars]): si devuelve menos de lo pedido
  *    llegó al inicio del texto y su largo es la posición. Con más texto el largo
  *    solo dice que hay al menos [probeChars] caracteres, así que devuelve -1.
+ *    En Android < 12 este paso no detecta una selección: no llamarlo tras una
+ *    operación que pueda dejar una (las del teclado colapsan el cursor).
  */
 fun InputConnection.cursorPositionOrProbe(probeChars: Int): Int {
-    val real = cursorPositionOrMinusOne()
-    if (real >= 0) return real
+    when (val c = cursorFromSurroundingText()) {
+        is CursorInfo.At -> return c.position
+        CursorInfo.Selection -> return -1
+        CursorInfo.Unknown -> Unit
+    }
     val before = getTextBeforeCursor(probeChars, 0) ?: return -1
     return if (before.length < probeChars) before.length else -1
+}
+
+private sealed class CursorInfo {
+    data class At(val position: Int) : CursorInfo()
+    object Selection : CursorInfo()
+    object Unknown : CursorInfo()
+}
+
+private fun InputConnection.cursorFromSurroundingText(): CursorInfo {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        val surrounding = try {
+            getSurroundingText(0, 0, 0)
+        } catch (e: RuntimeException) {
+            null
+        } ?: return CursorInfo.Unknown
+        val start = surrounding.selectionStart
+        val end = surrounding.selectionEnd
+        if (start < 0 || end < 0) return CursorInfo.Unknown
+        if (start != end) return CursorInfo.Selection
+        val offset = surrounding.offset
+        if (offset < 0) return CursorInfo.Unknown
+        return CursorInfo.At(offset + start)
+    }
+    return CursorInfo.Unknown
 }
