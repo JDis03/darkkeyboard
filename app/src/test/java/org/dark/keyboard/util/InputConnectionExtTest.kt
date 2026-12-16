@@ -155,4 +155,35 @@ class InputConnectionExtTest {
 
         assertEquals("hola a", ic.editable.toString())
     }
+
+    // ── cursorPositionOrProbe ────────────────────────────────────
+
+    @Test
+    fun `cursorPositionOrProbe - uses the real position when the editor gives it`() {
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, 1500))
+
+        assertEquals(1500, ic.cursorPositionOrProbe(100))
+        verify(ic, never()).getTextBeforeCursor(100, 0)
+    }
+
+    @Test
+    fun `cursorPositionOrProbe - short text gives its length`() {
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, -1))
+        whenever(ic.getTextBeforeCursor(100, 0)).thenReturn("hola sale ")
+
+        assertEquals(10, ic.cursorPositionOrProbe(100))
+    }
+
+    @Test
+    fun `cursorPositionOrProbe - text cut at the probe size gives -1`() {
+        // Antes: getTextBeforeCursor(100).length = 100 se tomaba como posición
+        // aunque el cursor estuviera en 1500.
+        val ic = mock<InputConnection>()
+        whenever(ic.getSurroundingText(0, 0, 0)).thenReturn(SurroundingText("", 0, 0, -1))
+        whenever(ic.getTextBeforeCursor(100, 0)).thenReturn("x".repeat(100))
+
+        assertEquals(-1, ic.cursorPositionOrProbe(100))
+    }
 }

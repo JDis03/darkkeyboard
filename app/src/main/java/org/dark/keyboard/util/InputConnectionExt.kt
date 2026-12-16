@@ -85,3 +85,18 @@ fun InputConnection.cursorPositionOrMinusOne(): Int {
     }
     return -1
 }
+
+/**
+ * Posición del cursor para seguirlo tras una operación del teclado, o -1.
+ *
+ * 1. [cursorPositionOrMinusOne] (Android 12+, exacta).
+ * 2. Si no, getTextBeforeCursor([probeChars]): si devuelve menos de lo pedido
+ *    llegó al inicio del texto y su largo es la posición. Con más texto el largo
+ *    solo dice que hay al menos [probeChars] caracteres, así que devuelve -1.
+ */
+fun InputConnection.cursorPositionOrProbe(probeChars: Int): Int {
+    val real = cursorPositionOrMinusOne()
+    if (real >= 0) return real
+    val before = getTextBeforeCursor(probeChars, 0) ?: return -1
+    return if (before.length < probeChars) before.length else -1
+}
