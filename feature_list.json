@@ -5,8 +5,8 @@
       "name": "Fix: deshacer de autocorrección y posición de la corrección",
       "description": "La corrección del espacio calculaba la posición absoluta con getTextBeforeCursor(1000).length, que se recorta a 1000 caracteres, y en textos largos replaceText (API 34+) corregía otro tramo. El deshacer (backspace tras corregir) no se cancelaba al mover el cursor, usar flechas, cambiar de campo, tocar una sugerencia o escribir puntuación, y reemplazaba texto ajeno con posiciones calculadas. Ahora AutocorrectCommitter corrige y deshace con operaciones relativas al cursor dentro de un batch edit, verificando antes el texto; AutocorrectUndoWindow cierra la ventana ante cualquier otra tecla o movimiento del cursor; el cursor esperado se toma de getSurroundingText en API 31+ y, si no, por deltas. También: backspace sobre una sola letra en composición ya no necesita dos pulsaciones.",
       "dependencies": [],
-      "status": "in-progress",
-      "evidence": "./init.sh del usuario: 679f15d 388/388 y 6dfaeb7 393/393 tests en debug y release, BUILD SUCCESSFUL (comentarios en PR #1). Ajustes posteriores (431f359 y la verificación contra AOSP) escritos sin Android SDK: pendiente ./init.sh antes de marcar done."
+      "status": "done",
+      "evidence": "PR #1 mergeado en main (48f7156, cierra TODOs #1172 y #1173). ./init.sh BUILD SUCCESSFUL: 400/400 tests en debug y 400/400 en release, 0 fallos/errores/skips (352 baseline + 48 nuevos: AutocorrectCommitterTest 17, AutocorrectUndoWindowTest 17, InputConnectionExtTest 18). :app:assembleDebug OK (SHA-256: 83a00d09b4c573449fd5ccc278cab68792b1fbff0bfe44c2d56459bb1cae1013). Instalado y probado por el usuario en Xiaomi 25069PTEBG (API 36). Registrado TODO separado de prioridad media para el caso de borde intermitente de onSuggestionClick."
     },
     {
       "id": "feat-inline-autofill",
